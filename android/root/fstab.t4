@@ -1,0 +1,2 @@
+# iPhone 4 NAND Android: / and /data are mounted by the initrd (t4data ext4); /cache in RAM
+tmpfs   /cache   tmpfs   nosuid,nodev,noatime,mode=0770,uid=1000,gid=2001   defaults

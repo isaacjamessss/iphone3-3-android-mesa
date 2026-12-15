@@ -1,0 +1,10 @@
+# everything the installer downloads or builds
+/work/
+/mesa/build/
+/kernel/build/
+/android-src/egl-wrapper/out19/
+/android-src/audio/hal/out/
+/wifi/supplicant/build/
+/wifi/supplicant/out/
+__pycache__/
+*.pyc

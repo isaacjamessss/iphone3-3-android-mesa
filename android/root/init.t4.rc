@@ -1,0 +1,156 @@
+# iPhone 4 (n92) Android 4.4.2 on the mainline 7.3 kernel, from the NAND (t4nand: /t4/kk44 on LwVM "Linux").
+# Initrd (mainline/rd-flash/init) did: t4nand + logger + squashfs modules, / = /t4/kk44/root (bind),
+# /system = /t4/kk44/system.sfs (loop, uncompressed), /data = /t4/kk44/data, touch input, usb0 192.168.7.2.
+on early-init
+    mount debugfs debugfs /sys/kernel/debug
+    # NAND speed-ups (verified 2026-12-15: md5 round-trips, hw_aes 75805 pages 0 mismatches): writes 2.3->5.6 MB/s, reads 2.7->4.0
+    write /sys/module/t4nand/parameters/read_wait 2
+    write /sys/module/t4nand/parameters/hw_aes 1
+    write /sys/module/t4nand/parameters/hw_aes_verify 0
+    write /sys/module/t4nand/parameters/lazy_rmw 1
+    write /sys/module/t4nand/parameters/write_dma_irq 1
+    write /sys/module/t4nand/parameters/write_async 1
+    # shared /sdcard (2026-12-14): FUSE (module) + KitKat sdcard daemon over /data/media (legacy layout)
+    insmod /t4/fuse.ko
+    # no software boot animation: it starved zygote and the NAND on 5.1 (2026-12-12)
+    # boot animation re-enabled 2026-12-14 (user): /data/local/bootanimation.zip (Nexus S)
+    # setprop debug.sf.nobootanimation 1
+    # rescue shell tools in RAM (USB serial = PC ttyACM0)
+    mount tmpfs tmpfs /t4ram mode=0755
+    copy /t4/busybox /t4ram/busybox
+    chmod 0755 /t4ram/busybox
+    # GPU EGL wrapper fix (EGL_SURFACE_TYPE default), 2026-12-13
+    mount none /t4/libEGL_t4sgx.so /system/lib/egl/libEGL_t4sgx.so bind
+    # zero-copy SurfaceFlinger (2026-12-13): Mesa with eglT4PbufferDmabuf + gralloc fb buffers = scanout dma-buf
+    mount none /t4/libEGL_sgxmesa.so /system/lib/libEGL_sgxmesa.so bind
+    mount none /t4/libgallium-26.2.5.so /system/lib/libgallium-26.2.5.so bind
+    # audio HAL (2026-12-14): /system/lib/hw = /t4/hw (stock hw + audio.primary), gralloc file bound on top
+    mount none /t4/hw /system/lib/hw bind
+    mount none /t4/media-audio /system/media/audio bind
+    mount none /t4/wifi/wpa_supplicant /system/bin/wpa_supplicant bind
+    mount none /t4/audio_policy.conf /system/etc/audio_policy.conf bind
+    mount none /t4/gralloc.samsungs5l8930.so /system/lib/hw/gralloc.samsungs5l8930.so bind
+
+on init
+    mkdir /storage/sdcard 0771 system sdcard_rw
+    export EXTERNAL_STORAGE /storage/sdcard
+    symlink /storage/sdcard /sdcard
+    symlink /storage/sdcard /mnt/sdcard
+
+on fs
+    mount_all /fstab.t4
+
+on post-fs-data
+    mkdir /data/media 0770 media_rw media_rw
+    setprop vold.post_fs_data_done 1
+    start t4-sdcard
+
+on boot
+    # 2026-12-14: no watermark boost / proactive compaction (kswapd reclaimed file cache during UI churn)
+    write /proc/sys/vm/watermark_boost_factor 0
+    write /proc/sys/vm/compaction_proactiveness 0
+    setprop ro.build.product t4
+    setprop ro.product.device t4
+    # adb over TCP on the USB network
+    setprop service.adb.tcp.port 5555
+    setprop persist.sys.usb.config adb
+    setprop ro.radio.noril yes
+    setprop net.dns1 8.8.8.8
+    start adbd
+
+service t4-adbd-net /system/bin/sh -c "ifconfig usb0 192.168.7.2 netmask 255.255.255.0 up"
+    class core
+    user root
+    oneshot
+
+service t4-serial /t4ram/busybox sh -c "export PATH=/t4ram:/system/bin; while true; do [ -c /dev/ttyGS0 ] && /t4ram/busybox setsid /t4ram/busybox sh -i </dev/ttyGS0 >/dev/ttyGS0 2>&1; /t4ram/busybox sleep 2; done"
+    class core
+    user root
+    group root
+
+service t4-bootlog /t4ram/busybox sh /t4/bootlog.sh
+    class core
+    user root
+    group root
+    # debug logger is opt-in (start t4-bootlog): it dumped logcat+stacks every 10 s
+    disabled
+    oneshot
+
+# Home/Power/Volume keys (GPIO0-3 -> uinput), mainline has no key driver
+service t4-buttons /t4/t4-buttons
+    class core
+    user root
+    group root
+
+# zero-copy scanout: t4flip module + CMA heap node (gralloc waits for them)
+service t4-flip /t4ram/busybox sh /t4/t4-flip.sh
+    class core
+    oneshot
+    user root
+    group root
+
+# sound (mainline snd-t4audio + KitKat audio HAL API 2.0, 2026-12-14)
+service t4-audio /t4/busybox sh /t4/audio/t4-audio-init.sh spk
+    class core
+    user root
+    group root
+    oneshot
+
+service t4-audio-ctl /t4/busybox sh /t4/audio/t4-audio-ctl.sh
+    class core
+    user root
+    group root
+
+# /storage/sdcard = /data/media through FUSE: one shared card for every app (sdcard_r/sdcard_rw)
+service t4-sdcard /system/bin/sdcard -u 1023 -g 1023 -l /data/media /storage/sdcard
+    class late_start
+    disabled
+
+# CPU 1 GHz (A4, iPad 1 clock; 2026-12-14). Off: rm /t4/oc-1000. Peripherals re-divided to stock rates.
+service t4-oc /t4/busybox sh -c "[ -e /t4/oc-1000 ] && /t4/busybox sh /t4/a4-1ghz.sh 1000"
+    class core
+    user root
+    group root
+    oneshot
+
+# backlight (2026-12-14): lights HAL (lights.samsungs5l8930.so) -> FIFO /dev/t4-backlight -> PMU 0x66/0x67 level, 0x68 on/off
+service t4-backlight /t4/busybox sh /t4/t4-backlight.sh
+    class core
+    user root
+    group root
+
+# Wi-Fi (2026-12-14): BCM4329 on mainline = sdhci-t4 + brcmfmac (/t4/wifi, loaded by t4-wifi), AOSP KK
+# wpa_supplicant_8 (nl80211) bound over /system/bin/wpa_supplicant; KK's wifi HAL only starts the service.
+on post-fs-data
+    mkdir /data/misc/wifi 0770 wifi wifi
+    mkdir /data/misc/wifi/sockets 0770 wifi wifi
+    mkdir /data/misc/dhcp 0770 dhcp dhcp
+    chown dhcp dhcp /data/misc/dhcp
+    copy /t4/wifi/wpa_supplicant.conf.template /data/misc/wifi/wpa_supplicant.conf.default
+
+on boot
+    setprop wifi.interface wlan0
+    setprop wifi.supplicant_scan_interval 15
+
+service t4-wifi /t4/busybox sh /t4/wifi/t4-wifi-load.sh /t4/wifi
+    class core
+    user root
+    group root
+    oneshot
+    setenv T4_VARIANTS ""
+
+service wpa_supplicant /system/bin/wpa_supplicant -iwlan0 -Dnl80211 -c/data/misc/wifi/wpa_supplicant.conf -O/data/misc/wifi/sockets -e/data/misc/wifi/entropy.bin -g@android:wpa_wlan0
+    class main
+    socket wpa_wlan0 dgram 660 wifi wifi
+    disabled
+    oneshot
+
+service dhcpcd_wlan0 /system/bin/dhcpcd -ABKL
+    class main
+    disabled
+    oneshot
+
+service iprenew_wlan0 /system/bin/dhcpcd -n
+    class main
+    disabled
+    oneshot

@@ -1,0 +1,192 @@
+--- a/arch/arm/Makefile
++++ b/arch/arm/Makefile
+@@ -214,6 +214,7 @@
+ machine-$(CONFIG_ARCH_ROCKCHIP)		+= rockchip
+ machine-$(CONFIG_ARCH_RPC)		+= rpc
+ machine-$(CONFIG_PLAT_SAMSUNG)		+= s3c
++machine-$(CONFIG_ARCH_S5L8930)		+= s5l8930
+ machine-$(CONFIG_ARCH_S5PV210)		+= s5pv210
+ machine-$(CONFIG_ARCH_SA1100)		+= sa1100
+ machine-$(CONFIG_ARCH_RENESAS)	 	+= shmobile
+--- a/arch/arm/Kconfig.debug
++++ b/arch/arm/Kconfig.debug
+@@ -1005,9 +1005,10 @@
+ 		  via SCIFA4 on Renesas SH-Mobile AG5 (SH73A0).
+ 
+ 	config DEBUG_S3C_UART0
+-		depends on PLAT_SAMSUNG || ARCH_S5PV210 || ARCH_EXYNOS
++		depends on PLAT_SAMSUNG || ARCH_S5PV210 || ARCH_EXYNOS || ARCH_S5L8930
+ 		select DEBUG_EXYNOS_UART if ARCH_EXYNOS
+ 		select DEBUG_S3C64XX_UART if ARCH_S3C64XX
++		select DEBUG_S5L8930_UART if ARCH_S5L8930
+ 		select DEBUG_S5PV210_UART if ARCH_S5PV210
+ 		bool "Use Samsung S3C UART 0 for low-level debug"
+ 		help
+@@ -1413,12 +1414,15 @@
+ config DEBUG_S3C64XX_UART
+ 	bool
+ 
++config DEBUG_S5L8930_UART
++	bool
++
+ config DEBUG_S5PV210_UART
+ 	bool
+ 
+ config DEBUG_S3C_UART
+-	depends on DEBUG_S3C64XX_UART ||  DEBUG_S5PV210_UART || \
+-		   DEBUG_EXYNOS_UART
++	depends on DEBUG_S3C64XX_UART ||  DEBUG_S5L8930_UART || \
++		   DEBUG_S5PV210_UART || DEBUG_EXYNOS_UART
+ 	int
+ 	default "0" if DEBUG_S3C_UART0
+ 	default "1" if DEBUG_S3C_UART1
+@@ -1520,6 +1524,7 @@
+ 	default "debug/renesas-scif.S" if DEBUG_RMOBILE_SCIFA4
+ 	default "debug/s3c24xx.S" if DEBUG_S3C64XX_UART
+ 	default "debug/s5pv210.S" if DEBUG_S5PV210_UART
++	default "debug/s5l8930.S" if DEBUG_S5L8930_UART
+ 	default "debug/sti.S" if DEBUG_STIH41X_ASC2
+ 	default "debug/sti.S" if DEBUG_STIH41X_SBC_ASC1
+ 	default "debug/sti.S" if DEBUG_STIH418_SBC_ASC0
+--- a/arch/arm/Kconfig
++++ b/arch/arm/Kconfig
+@@ -294,7 +294,7 @@
+ 	hex "Physical address of main memory" if MMU
+ 	depends on !ARM_PATCH_PHYS_VIRT || !AUTO_ZRELADDR
+ 	default DRAM_BASE if !MMU
+-	default 0x00000000 if ARCH_FOOTBRIDGE
++	default 0x00000000 if ARCH_FOOTBRIDGE || ARCH_S5L8930
+ 	default 0x10000000 if ARCH_OMAP1 || ARCH_RPC
+ 	default 0xa0000000 if ARCH_PXA
+ 	default 0xc0000000 if ARCH_EP93XX || ARCH_SA1100
+@@ -441,6 +441,8 @@
+ 
+ source "arch/arm/mach-s3c/Kconfig"
+ 
++source "arch/arm/mach-s5l8930/Kconfig"
++
+ source "arch/arm/mach-s5pv210/Kconfig"
+ 
+ source "arch/arm/mach-sa1100/Kconfig"
+--- a/drivers/clocksource/Kconfig
++++ b/drivers/clocksource/Kconfig
+@@ -779,4 +779,10 @@
+           Enables the support for NXP System Timer Module found in the
+           s32g NXP platform series.
+ 
++config CLKSRC_APPLE_S5L8930
++	bool "Clocksource for Apple S5L8930"
++	depends on HAS_IOMEM
++	select TIMER_OF
++	select CLKSRC_MMIO
++
+ endmenu
+--- a/drivers/clocksource/Makefile
++++ b/drivers/clocksource/Makefile
+@@ -94,3 +94,4 @@
+ obj-$(CONFIG_EP93XX_TIMER)		+= timer-ep93xx.o
+ obj-$(CONFIG_RALINK_TIMER)		+= timer-ralink.o
+ obj-$(CONFIG_NXP_STM_TIMER)		+= timer-nxp-stm.o
++obj-$(CONFIG_CLKSRC_APPLE_S5L8930)	+= s5l8930.o
+--- a/drivers/irqchip/Kconfig
++++ b/drivers/irqchip/Kconfig
+@@ -77,7 +77,7 @@
+ 
+ config ARM_VIC_NR
+ 	int
+-	default 4 if ARCH_S5PV210
++	default 4 if ARCH_S5PV210 || ARCH_S5L8930
+ 	default 2
+ 	depends on ARM_VIC
+ 	help
+--- a/drivers/phy/samsung/Makefile
++++ b/drivers/phy/samsung/Makefile
+@@ -17,3 +17,4 @@
+ phy-exynos-usb2-$(CONFIG_PHY_S5PV210_USB2)	+= phy-s5pv210-usb2.o
+ obj-$(CONFIG_PHY_EXYNOS5_USBDRD)	+= phy-exynos5-usbdrd.o
+ obj-$(CONFIG_PHY_EXYNOS5250_SATA)	+= phy-exynos5250-sata.o
++obj-$(CONFIG_PHY_S5L8702_USB2) += phy-s5l8702-usb2.o
+--- a/drivers/phy/samsung/Kconfig
++++ b/drivers/phy/samsung/Kconfig
+@@ -105,3 +105,10 @@
+ 	  Exynos5250 based SoCs.This SerDes/Phy supports SATA 1.5 Gb/s,
+ 	  SATA 3.0 Gb/s, SATA 6.0 Gb/s speeds. It supports one SATA host
+ 	  port to accept one SATA device.
++
++config PHY_S5L8702_USB2
++	depends on HAS_IOMEM
++	depends on OF
++	select GENERIC_PHY
++	bool "S5L8702 USB2 PHY driver"
++	default CPU_S5L8740
+--- a/drivers/tty/serial/samsung_tty.c
++++ b/drivers/tty/serial/samsung_tty.c
+@@ -2547,7 +2547,7 @@
+ #define GS101_SERIAL_DRV_DATA NULL
+ #endif
+ 
+-#ifdef CONFIG_ARCH_APPLE
++#if defined(CONFIG_ARCH_APPLE) || defined(CONFIG_ARCH_S5L8930)
+ static const struct s3c24xx_serial_drv_data s5l_serial_drv_data = {
+ 	.info = {
+ 		.name		= "Apple S5L UART",
+--- a/drivers/usb/dwc2/params.c
++++ b/drivers/usb/dwc2/params.c
+@@ -106,6 +106,16 @@
+ 	p->phy_utmi_width = 8;
+ }
+ 
++static void dwc2_set_s5l8702_params(struct dwc2_hsotg *hsotg)
++{
++	struct dwc2_core_params *p = &hsotg->params;
++
++	p->speed = DWC2_SPEED_PARAM_HIGH;
++	p->otg_caps.hnp_support = true;
++	p->otg_caps.srp_support = true;
++	p->phy_utmi_width = 16;
++}
++
+ static void dwc2_set_socfpga_agilex_params(struct dwc2_hsotg *hsotg)
+ {
+ 	struct dwc2_core_params *p = &hsotg->params;
+@@ -322,6 +332,8 @@
+ 	{ .compatible = "snps,dwc2" },
+ 	{ .compatible = "samsung,s3c6400-hsotg",
+ 	  .data = dwc2_set_s3c6400_params },
++	{ .compatible = "apple,s5l87xx-usb",
++	  .data = dwc2_set_s5l8702_params },
+ 	{ .compatible = "amlogic,meson8-usb",
+ 	  .data = dwc2_set_amlogic_params },
+ 	{ .compatible = "amlogic,meson8b-usb",
+--- a/arch/arm/include/debug/samsung.S
++++ b/arch/arm/include/debug/samsung.S
+@@ -7,6 +7,17 @@
+ 
+ #include <linux/serial_s3c.h>
+ 
++/* The S3C2410/S5L87XX implementations are as belows. */
++	.macro  fifo_full_s3c2410 rd, rx
++		ldr	\rd, [\rx, # S3C2410_UFSTAT]
++		tst	\rd, #S3C2410_UFSTAT_TXFULL
++	.endm
++
++	.macro fifo_level_s3c2410 rd, rx
++		ldr	\rd, [\rx, # S3C2410_UFSTAT]
++		and	\rd, \rd, #S3C2410_UFSTAT_TXMASK
++	.endm
++
+ /* The S5PV210/S5PC110 implementations are as belows. */
+ 
+ 	.macro fifo_level_s5pv210 rd, rx
+--- a/arch/arm/boot/dts/samsung/Makefile
++++ b/arch/arm/boot/dts/samsung/Makefile
+@@ -47,6 +47,9 @@
+ dtb-$(CONFIG_ARCH_S3C64XX) += \
+ 	s3c6410-mini6410.dtb \
+ 	s3c6410-smdk6410.dtb
++dtb-$(CONFIG_ARCH_S5L8930) += \
++	s5l8930-apple-k48.dtb \
++	s5l8930-apple-n90.dtb
+ dtb-$(CONFIG_ARCH_S5PV210) += \
+ 	s5pv210-aquila.dtb \
+ 	s5pv210-fascinate4g.dtb \

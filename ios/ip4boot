@@ -1,0 +1,21 @@
+#!/bin/sh
+# ip4boot [boot|linux] -- leave iOS 6.1.3 for Android 4.4 KitKat (mainline Linux 7.3.6, from the NAND)
+# on this iPhone 4 (n92ap), no computer. The Ip4Boot app runs this (as root, via its slate-helper);
+# both buttons/arguments start the same Android.
+# kloader starts the patched iBEC (/var/root/ip4/iBEC.linux), which loads /linuxkernel (boot stub +
+# Linux), /linuxrd (boot ramdisk), /devicetree and /applelogo from iOS's System partition and starts
+# Linux. The screen goes dark; Android wakes it by itself after about 2 minutes (Home wakes it sooner).
+# A failed load leaves the phone in iBEC recovery: hold Power+Home -> iOS (nothing was written).
+K=/var/root/ip4
+case "${1:-boot}" in
+    boot|linux)
+        for f in /linuxkernel /linuxrd /devicetree $K/kloader $K/iBEC.linux; do
+            [ -s $f ] || { echo "$f is missing (run ./install.sh boot-files on the PC)"; exit 1; }
+        done
+        sync; sync
+        echo "Starting Android. The screen goes DARK; it wakes by itself in ~2 minutes (Home wakes it sooner)."
+        cd $K && rm -f kl.log
+        sh -c "trap '' HUP PIPE TERM; exec ./kloader ./iBEC.linux > $K/kl.log 2>&1" </dev/null >/dev/null 2>&1 &
+        sleep 1 ;;
+    *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

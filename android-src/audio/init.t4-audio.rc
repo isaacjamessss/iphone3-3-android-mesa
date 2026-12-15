@@ -1,0 +1,15 @@
+# iPhone 4 sound (mainline 7.3 + KitKat). Install: copy to the KK root and add `import /init.t4-audio.rc`
+# to init.t4.rc. Needs /t4/audio/{snd-t4audio.ko,t4-beep,t4-audio-*.sh} and /t4/busybox.
+on boot
+    setprop af.resampler.quality 3
+
+service t4-audio /t4/busybox sh /t4/audio/t4-audio-init.sh spk
+    class core
+    user root
+    group root
+    oneshot
+
+service t4-audio-ctl /t4/busybox sh /t4/audio/t4-audio-ctl.sh
+    class core
+    user root
+    group root

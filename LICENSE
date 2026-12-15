@@ -1,0 +1,37 @@
+Licenses in this repository
+===========================
+
+This repository collects code under several licenses. A file's own SPDX-License-Identifier line or
+copyright header wins; for files without one, the license of the directory applies (table below).
+Full texts: LICENSES/GPL-2.0.txt, LICENSES/MIT.txt, LICENSES/Apache-2.0.txt.
+
+| Path | License |
+|---|---|
+| kernel/ (linux-7.3.6-iphone4.patch, drivers/, diffs/, out-of-tree/, config) | GPL-2.0 (it is Linux kernel code) |
+| boot/zImage-dtb, boot/initrd/lib/modules/*.ko, android/t4/**/*.ko | GPL-2.0 (built from kernel/) |
+| mesa/ (mesa-26.2.5-sgx.patch, src/, egl.diff, perf diff, android19/compat) | MIT (Mesa's license; the sgx driver and compiler come from The1TrueJoe/powervr_sgx, MIT) |
+| android/gpu/lib/*.so (libgallium, libEGL_sgxmesa, libdrm) | MIT (built from mesa/ and libdrm) |
+| android/gpu/lib/egl/*_t4sgx.so, android-src/egl-wrapper/ | MIT |
+| boot/initrd/lib/firmware/powervr_sgx/sgx535_ukernel.bin | MIT (the open SGX microkernel from The1TrueJoe/powervr_sgx, ukernel/) |
+| android-src/gralloc/aosp-include/ | Apache-2.0 (header excerpts from the Android Open Source Project) |
+| android/root/init.rc.patch | Apache-2.0 (a change to AOSP's init.rc) |
+| android/system/, android/root/ (our config files) | Apache-2.0 (Android configuration, same as the files they extend) |
+| android-src/ (gralloc, audio HAL, lights HAL, buttons, tools), android/t4 scripts and our binaries | GPL-2.0 |
+| wifi/ (patches: GPL-2.0 kernel code; supplicant/shim and build files: BSD-3-Clause like hostap/wpa_supplicant) | as stated |
+| android/t4/wifi/wpa_supplicant, wpa_cli | BSD-3-Clause (AOSP KitKat wpa_supplicant_8 = hostap, built unmodified apart from supplicant/shim) |
+| boot/ scripts (payload builder, stub builder, img3 tools, initrd), image/, scripts/, install.sh | GPL-2.0 |
+| ios/ (Ip4Boot app, ip4boot, iOS helper tools and their sources) | GPL-2.0 |
+| ios/kloader | third-party binary (kloader, as shipped by Legacy iOS Kit); see its upstream for terms |
+| android/t4/busybox | GPL-2.0 (BusyBox 1.34.1, Magisk's static Android build; source: github.com/topjohnwu/ndk-busybox) |
+| boot/initrd/bin/busybox, boot/initrd/lib/ld-musl-armhf.so.1 | GPL-2.0 / MIT (Alpine Linux armhf packages busybox and musl) |
+| boot/initrd/usr/sbin/t4-touch-input | third-party binary: the userspace touch driver of the touch4-idroid (iPod touch 4) Android port, binary-patched for the iPhone 4 (chip id, frame length; calibration area zeroed). No source is available to us. |
+| gltests/, tools/, docs/ | GPL-2.0 |
+
+Not in this repository, on purpose (the install scripts fetch them from their owners at install time):
+- Apple's firmware: iBEC, DeviceTree, boot logo and kernelcache container (downloaded from Apple by
+  scripts/boot-files.sh), the BCM4329 Wi-Fi firmware (copied from the phone's own iOS by
+  scripts/flash-image.sh).
+- Google's Android 4.4.2 system image (downloaded from dl.google.com by scripts/build-image.sh) and the
+  AOSP system sounds (downloaded from android.googlesource.com, Apache-2.0).
+- The phone's touch-screen calibration and Wi-Fi MAC address (read from the phone at install time,
+  never stored in the repository).

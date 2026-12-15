@@ -1,0 +1,55 @@
+# iPhone 4 Wi-Fi on mainline 7.3.6 + KitKat 4.4.2 (brcmfmac). Append to /init.t4.rc (or `import`).
+# NOT INSTALLED. Needs: modules in /system/lib/modules/t4wifi (or change the path below),
+# /system/etc/t4-wifi-load.sh, and an nl80211 wpa_supplicant at /system/bin/wpa_supplicant
+# (built 2026-12-14: ../supplicant/out/wpa_supplicant = AOSP KK wpa_supplicant_8, for variant A;
+# see ../supplicant/README.md. Variant A needs /data/system/wpa_supplicant to NOT exist.)
+
+on post-fs-data
+    mkdir /data/misc/wifi 0770 wifi wifi
+    mkdir /data/misc/wifi/sockets 0770 wifi wifi
+    mkdir /data/misc/wifi/firmware 0755 root root
+    mkdir /data/misc/dhcp 0770 dhcp dhcp
+    chown dhcp dhcp /data/misc/dhcp
+    # NOTE: do NOT create /data/system/wpa_supplicant for AOSP wpa_supplicant_8: the KitKat HAL
+    # then connects to the abstract socket @android:wpa_wlan0 (init "socket wpa_wlan0" below).
+    # For an upstream (non-Android) hostap build use variant B instead and create it:
+    # mkdir /data/system/wpa_supplicant 0770 wifi wifi
+
+on boot
+    setprop wifi.interface wlan0
+    setprop wifi.supplicant_scan_interval 15
+
+# loads cfg80211/brcmutil/brcmfmac/brcmfmac-wcc/sdhci-t4 (order matters), copies the phone's own
+# firmware+nvram to /data/misc/wifi/firmware/brcm. class late_start: after /data is up.
+service t4-wifi-load /t4ram/busybox sh /system/etc/t4-wifi-load.sh /system/lib/modules/t4wifi
+    class late_start
+    user root
+    group root
+    oneshot
+
+# Variant A: AOSP KitKat external/wpa_supplicant_8 (Android ctrl iface, nl80211)
+service wpa_supplicant /system/bin/wpa_supplicant -iwlan0 -Dnl80211 -c/data/misc/wifi/wpa_supplicant.conf -O/data/misc/wifi/sockets -e/data/misc/wifi/entropy.bin -g@android:wpa_wlan0
+    class main
+    socket wpa_wlan0 dgram 660 wifi wifi
+    disabled
+    oneshot
+
+# Variant B: upstream hostap 2.x (static musl, nl80211). Global ctrl socket where the KitKat HAL
+# looks when /data/system/wpa_supplicant exists; KitKat prefixes commands with "IFNAME=wlan0 "
+# which the upstream global interface forwards, and events come back with the IFNAME= prefix.
+#service wpa_supplicant /system/bin/wpa_supplicant -iwlan0 -Dnl80211 -c/data/misc/wifi/wpa_supplicant.conf -g/data/system/wpa_supplicant/wlan0 -G1010
+#    class main
+#    user root
+#    group wifi inet
+#    disabled
+#    oneshot
+
+service dhcpcd_wlan0 /system/bin/dhcpcd -aABDKL
+    class main
+    disabled
+    oneshot
+
+service iprenew_wlan0 /system/bin/dhcpcd -n
+    class main
+    disabled
+    oneshot

@@ -1,0 +1,919 @@
+--- a/src/gallium/winsys/sgx/drm/sgx_frame.c
++++ b/src/gallium/winsys/sgx/drm/sgx_frame.c
+@@ -30,6 +30,7 @@
+ 
+ #include "sgx_csb.h"
+ #include "sgx_frame.h"
++#include "sgx_opt.h"
+ #include "sgx_pds.h"
+ 
+ /* Placement: PDS programs on 64 bytes, USSE programs on 128, DMA sources on
+@@ -760,7 +761,7 @@
+       }
+    }
+    m = ring_alloc(r, rows * 16 + p->nc * 4, PDS_ALIGN);
+-   if (getenv("SGX_DUMP_PDS")) {
++   if (SGX_ENV("SGX_DUMP_PDS")) {
+       fprintf(stderr, "PDS %08x rows %u ds0", m.va, rows);
+       for (unsigned k = 0; k < p->n0; k++) fprintf(stderr, " %08x", p->ds0[k]);
+       fprintf(stderr, " | ds1");
+@@ -787,7 +788,7 @@
+    memcpy(m.p + 4 * rows, p->code, p->nc * 4);
+    if (rows_out)
+       *rows_out = rows;
+-   if (r->ds535 && getenv("SGX535_TRACE")) {
++   if (r->ds535 && SGX_ENV("SGX535_TRACE")) {
+       fprintf(stderr, "pds @%08x rows %u code %u:", m.va, rows, p->nc);
+       for (uint32_t i = 0; i < rows * 4 + p->nc; i++)
+          fprintf(stderr, " %08x", m.p[i]);
+@@ -876,7 +877,7 @@
+     * iterate, b25 LAST ITERATION (vary2: 0x2dc0000f then 0x2fc0100f),
+     * b26-27 the 545's b25-26, b29 F16. The old encoder took b22-25 as a
+     * mask, so every DOUTI said "last iteration". SGX535_DOUTI_OLD=1 = old. */
+-   if (debug_get_bool_option("SGX535_DOUTI_OLD", false)) {
++   if (SGX_OPT_BOOL("SGX535_DOUTI_OLD", false)) {
+       if (i->sample_set)
+          w |= ((i->sample_set - 1u) & 0xf) | 1u << 8 | 3u << 26;
+       else
+@@ -958,7 +959,7 @@
+          p.du[0][0] = 0, p.du[0][1] = 1, p.du[0][2] = 0x40, p.ndu = 1;
+          return pds_emit(&c->pds_pix, &p, rows);
+       }
+-      if (getenv("SGX535_APPLE2") && n_douti == 2 && !douti[0].sample_set &&
++      if (SGX_ENV("SGX535_APPLE2") && n_douti == 2 && !douti[0].sample_set &&
+           !douti[1].sample_set && douti[0].src != 0x24 && douti[1].src != 0x24) {
+          /* Apple's two iterations (iOS capture capall2/vary2): ds0 {DOUTU
+           * w0 | b19, w1, DOUTI 2, 0}, ds1 {w2 0x20, DOUTI 1}; code 07000365
+@@ -970,11 +971,11 @@
+          pds_d0(&p, 0, (task_w0 & ~(1u << 21)) | 1u << 19);
+          pds_d0(&p, 1, 0);
+          pds_d0(&p, 2, douti535_tex(&douti[1], pa1) ^
+-                          (uint32_t)debug_get_num_option("SGX535_DOUTI2_XOR", 0));
++                          (uint32_t)SGX_OPT_NUM("SGX535_DOUTI2_XOR", 0));
+          pds_d0(&p, 3, 0);
+          pds_d1(&p, 0, 0x20);
+          pds_d1(&p, 1, douti535_tex(&douti[0], 0) ^
+-                          (uint32_t)debug_get_num_option("SGX535_DOUTI1_XOR", 0));
++                          (uint32_t)SGX_OPT_NUM("SGX535_DOUTI1_XOR", 0));
+          CODE(&p, 0x07000365);
+          CODE(&p, 0x070418a2);
+          CODE(&p, 0x07042362);
+@@ -1042,15 +1043,15 @@
+       }
+       /* bring-up: SGX535_DOUTI_LAST=n sets b<n> in the last DOUTI,
+        * SGX535_DOUTI_MORE=n in the others */
+-      int lb = debug_get_num_option("SGX535_DOUTI_LAST", -1),
+-          mb = debug_get_num_option("SGX535_DOUTI_MORE", -1);
++      int lb = SGX_OPT_NUM("SGX535_DOUTI_LAST", -1),
++          mb = SGX_OPT_NUM("SGX535_DOUTI_MORE", -1);
+       for (unsigned i = 0; i < n_douti && i < 16; i++) {
+          if (i + 1 == n_douti && lb >= 0)
+             dw[i] |= 1u << lb;
+          if (i + 1 < n_douti && mb >= 0)
+             dw[i] |= 1u << mb;
+       }
+-      if (getenv("SGX_DUMP_USSE"))
++      if (SGX_ENV("SGX_DUMP_USSE"))
+          for (unsigned i = 0; i < n_douti && i < 16; i++)
+             fprintf(stderr, "DOUTI %u: %08x (src %x comps %u last %d)\n", i, dw[i],
+                     douti[i].src, douti[i].comps, douti[i].last_iter);
+@@ -1066,13 +1067,13 @@
+          for (unsigned i = 0; i < MIN2(c->disc535_n, ARRAY_SIZE(c->disc535_va)); i++)
+             if (c->disc535_va[i] == c->pix535_code_va)
+                task_w1 |= c->disc535_pc[i]; /* (even: b0 stays the enable, Apple 0xc0 | 1) */
+-         task_w1 = (uint32_t)debug_get_num_option("SGX535_DISC_W1", task_w1);
++         task_w1 = (uint32_t)SGX_OPT_NUM("SGX535_DISC_W1", task_w1);
+       }
+    }
+    pds_d0(&p, 0, task_w0);
+    pds_d0(&p, 1, task_w1);
+    /* DOUTU word 2: 0x20 in every Apple 535 pixel program (vary2, discard) */
+-   pds_d1(&p, 0, f535 ? (uint32_t)debug_get_num_option("SGX535_DOUTU_W2", 0x20) : 0);
++   pds_d1(&p, 0, f535 ? (uint32_t)SGX_OPT_NUM("SGX535_DOUTU_W2", 0x20) : 0);
+    pds_d1(&p, 1, n_douti ? (f535 ? dw[0] : sgx_pds_douti_w0(&douti[0])) : 0);
+    pds_doutu(&p, MV, 0, 0, 0, 1, 2, 3);
+    for (unsigned i = 0; i < n_douti; i++) {
+@@ -1142,7 +1143,7 @@
+        * reads a few words past the data, which the ring has */
+       uint32_t lines = (dwords + 15) / 16, b = lines > 1 ? 16 : dwords;
+ 
+-      reg >>= debug_get_num_option("SGX535_AOSHIFT", 0);
++      reg >>= SGX_OPT_NUM("SGX535_AOSHIFT", 0);
+       return (b - 1) | (lines - 1) << 4 | reg << 8 |
+              (lines > 1 ? (b - 1) << 21 : 0);
+    }
+@@ -1165,7 +1166,7 @@
+              uint32_t *rows)
+ {
+    const uint32_t chunk =
+-      debug_get_num_option("SGX535_DMACHUNK", c->dev->core->dma_chunk_dwords);
++      SGX_OPT_NUM("SGX535_DMACHUNK", c->dev->core->dma_chunk_dwords);
+    struct pds p = {0};
+    unsigned row = 0;
+ 
+@@ -1279,6 +1280,7 @@
+       sgxws_bo_free(c->dev, &c->code_hold[v]);
+    free(c->pds_pix.memo);
+    free(c->last_u);
++   free(c->last_vsec);
+    c->dev->kif->ctx_fini(c);
+    free(c);
+ }
+@@ -1344,7 +1346,7 @@
+ static uint32_t
+ ring_gen_slot(const struct sgxws_dev *d)
+ {
+-   const char *e = getenv("SGX_RING_GEN_KB");
++   const char *e = SGX_ENV("SGX_RING_GEN_KB");
+    if (e && atoi(e) > 0)
+       return (uint32_t)atoi(e) << 10;
+    return d->core && d->core->forms == SGX_FORMS_535 ? 0x200000 : 0x1000000;
+@@ -1353,7 +1355,7 @@
+ static uint32_t
+ ring_pds_slot(const struct sgxws_dev *d)
+ {
+-   const char *e = getenv("SGX_RING_PDS_KB");
++   const char *e = SGX_ENV("SGX_RING_PDS_KB");
+    if (e && atoi(e) > 0)
+       return (uint32_t)atoi(e) << 10;
+    return d->core && d->core->forms == SGX_FORMS_535 ? 0x80000 : 0x200000;
+@@ -1399,7 +1401,7 @@
+ 
+    /* SGX_CODE_WINDOW=n: program code starts in window n of each USSE heap,
+     * to test code past the first window (the space below it is held) */
+-   unsigned skip = debug_get_num_option("SGX_CODE_WINDOW", 0);
++   unsigned skip = SGX_OPT_NUM("SGX_CODE_WINDOW", 0);
+    for (unsigned v = 0; skip && v < 2; v++) {
+       enum sgx_heap heap = v ? H_VTXSHADER : H_PIXSHADER;
+ 
+@@ -1432,7 +1434,7 @@
+        * clear). TODO: reload the old contents (the 545's DOUTI/DOUTT copy)
+        * once the 535 texture words are in */
+       /* SGX535_BG=0xAARRGGBB: another colour (bring-up diagnosis) */
+-      uint32_t bg = debug_get_num_option("SGX535_BG", 0);
++      uint32_t bg = SGX_OPT_NUM("SGX535_BG", 0);
+       uint32_t w[4] = {bg & 0x1fffff,
+                        0xfca00000 | ((bg >> 21) & 0x1f) << 4 | (bg >> 26) << 12 |
+                           1 /* o bank */ | 0x40000 /* end */,
+@@ -1440,7 +1442,7 @@
+       /* SGX535_BGPROG=HI:LO: the background's first instruction instead
+        * (bring-up probes, e.g. mov o0, cN [end] reads a hardware constant) */
+       /* a list HI:LO,HI:LO,... (the last one with [end]) */
+-      const char *bp = getenv("SGX535_BGPROG");
++      const char *bp = SGX_ENV("SGX535_BGPROG");
+       uint32_t pw[2 * 32];
+       unsigned pn = 0;
+ 
+@@ -1676,7 +1678,7 @@
+        * EOT task's first instructions are lost (REG-AUDIT.md, 2026-12-11) */
+       const uint32_t sb1 = 0x10,
+                      sb2 = (0x4 | 0x8) | (t->t1_layout == 0
+-                                ? (uint32_t)debug_get_num_option("SGX535_SB2_OR", 0) : 0);
++                                ? (uint32_t)SGX_OPT_NUM("SGX535_SB2_OR", 0) : 0);
+       uint32_t *q;
+ 
+       p = ring_alloc(pool, 11 * 8, USSE_ALIGN);
+@@ -1689,9 +1691,9 @@
+       /* MEMLAYOUT b26-27: 0 linear; a twiddled target (t1_layout 0):
+        * SGX535_PBE_TWIDDLE (bring-up, value unknown) */
+       if (t->t1_layout == 0)
+-         pbe[2] |= ((uint32_t)debug_get_num_option("SGX535_PBE_TWIDDLE", 2) & 3) << 26;
++         pbe[2] |= ((uint32_t)SGX_OPT_NUM("SGX535_PBE_TWIDDLE", 2) & 3) << 26;
+       if (t->pbe_format == 1)
+-         pbe[2] |= (uint32_t)debug_get_num_option("SGX535_PACK_RGBA", 1) << 28; /* 1 = A8B8G8R8 [HW sweep 2026-12-11] */
++         pbe[2] |= (uint32_t)SGX_OPT_NUM("SGX535_PACK_RGBA", 1) << 28; /* 1 = A8B8G8R8 [HW sweep 2026-12-11] */
+       pbe[3] = t->va & ~3u;
+       for (unsigned k = 0; k < 4; k++, q += 2)
+          q[0] = 0, q[1] = 0xf8000140; /* nop */
+@@ -1879,7 +1881,7 @@
+    uint32_t rows, va, tex[4];
+ 
+    if (c->dev->core->forms == SGX_FORMS_535 && c->target.va &&
+-       !getenv("SGX535_BG") && !getenv("SGX535_BGPROG")) {
++       !SGX_ENV("SGX535_BG") && !SGX_ENV("SGX535_BGPROG")) {
+       /* Apple's background (iOS captures, every scene): the old contents as
+        * a texture, sampled once per pixel -- ds0 {DOUTU w0 | b20 (samples),
+        * w1, DOUTI 0x0000f800, 0, ctrl 0x001e0090 (clamp, clamp), format/size
+@@ -1913,7 +1915,7 @@
+             w0.no_mipmaps = true;
+          }
+       }
+-      t0 = debug_get_num_option("SGX535_BGT0", t0);
++      t0 = SGX_OPT_NUM("SGX535_BGT0", t0);
+       pds_d0(&p, 4, t0);
+       sgx_pack(&p.ds0[5], TEXSTATE_WORD1, w1)
+       {
+@@ -2052,6 +2054,9 @@
+    c->draws = 0;
+    c->ta_kicks = c->seg_draws = 0;
+    c->last_blk_n = c->last_u_va = 0;
++   c->last_vsec_va = 0;
++   c->n_stc = c->stc_next = 0;
++   c->n_fsc = c->fsc_next = 0;
+    c->n_ubo_copy = c->ubo_copy_next = 0;
+    c->n_use = 0;
+    c->bias_set = false;
+@@ -2098,8 +2103,8 @@
+       } else {
+          /* bring-up: SGX535_VDMSZ=<value> replaces the size, SGX535_VDMSZSH
+           * shifts it */
+-         uint32_t sz = debug_get_num_option("SGX535_VDMSZ", size)
+-                       << debug_get_num_option("SGX535_VDMSZSH", 0);
++         uint32_t sz = SGX_OPT_NUM("SGX535_VDMSZ", size)
++                       << SGX_OPT_NUM("SGX535_VDMSZSH", 0);
+          for (unsigned pipe = 0; pipe < 2; pipe++) {
+             p = vdm_slot(c), *p = w0;
+             p = vdm_slot(c), *p = rows << 26 | (pipe ? 0x14100 : 0x12100) | sz;
+@@ -2127,14 +2132,39 @@
+ state_block(struct sgxws_ctx *c, const uint32_t *blk, uint32_t n,
+             uint32_t dma_dwords, uint32_t kind)
+ {
+-   struct sgxws_ptr b = ring_alloc(&c->pds_vtx, dma_dwords * 4, DMA_ALIGN);
++   struct sgxws_ptr b;
+    struct pds p = {0};
+    uint32_t rows, va;
+-
++   /* perf 2026-12-14 (SGX_PERF_STCACHE, default on): a block this frame's
++    * slot already holds, with the program that DMAs it: both again (the
++    * ring part is the frame's until it is submitted; the VDM state update
++    * that names the program is still emitted, with its own buffer index) */
++   bool stc = n <= ARRAY_SIZE(c->stc[0].blk) && !c->dev->state_always &&
++              SGX_PERF_SWITCH("SGX_PERF_STCACHE", true);
++
++   if (stc) {
++      for (unsigned i = 0; i < c->n_stc; i++) {
++         if (c->stc[i].n == n && c->stc[i].dma == dma_dwords &&
++             c->stc[i].kind == kind && !memcmp(c->stc[i].blk, blk, n * 4)) {
++            va = c->stc[i].va;
++            rows = c->stc[i].rows;
++            c->perf_stc_hits++;
++            if (SGX_ENV("SGX535_TRACE")) {
++               fprintf(stderr, "blk (again: pds @%08x) n %u dma %u kind %u:", va, n,
++                       dma_dwords, kind);
++               for (uint32_t k = 0; k < n; k++)
++                  fprintf(stderr, " %08x", blk[k]);
++               fputc('\n', stderr);
++            }
++            goto emit;
++         }
++      }
++   }
++   b = ring_alloc(&c->pds_vtx, dma_dwords * 4, DMA_ALIGN);
+    /* (the frame rings' headroom covers an object and its clip objects) */
+    memset(b.p, 0, dma_dwords * 4);
+    memcpy(b.p, blk, n * 4);
+-   if (getenv("SGX535_TRACE")) {
++   if (SGX_ENV("SGX535_TRACE")) {
+       fprintf(stderr, "blk @%08x n %u dma %u kind %u:", b.va, n, dma_dwords, kind);
+       for (uint32_t i = 0; i < n; i++)
+          fprintf(stderr, " %08x", blk[i]);
+@@ -2156,6 +2186,18 @@
+    pds_doutu(&p, MV, 2, 0, 0, 1, 2, 0);
+    CODE(&p, pds_halt());
+    va = pds_emit(&c->pds_vtx, &p, &rows);
++   if (stc) {
++      unsigned i = c->n_stc < ARRAY_SIZE(c->stc) ? c->n_stc++
++                                                  : c->stc_next++ % ARRAY_SIZE(c->stc);
++
++      memcpy(c->stc[i].blk, blk, n * 4);
++      c->stc[i].n = n;
++      c->stc[i].dma = dma_dwords;
++      c->stc[i].kind = kind;
++      c->stc[i].va = va;
++      c->stc[i].rows = rows;
++   }
++emit:
+    vdm_state(c, SGX_VDMCTRL_BLOCK_TYPE_PDS_STATE, va, rows,
+              SGX_VDMCTRL_STATE_KIND_TA_BLOCK, n, c->vdm_counter);
+    c->vdm_counter = (c->vdm_counter + 1) & 3;
+@@ -2417,7 +2459,7 @@
+              const float *xy, uint32_t count, uint32_t prim)
+ {
+    if (c->dev->core->forms == SGX_FORMS_535 &&
+-       !debug_get_bool_option("SGX535_NO_VPGEN", false)) {
++       !SGX_OPT_BOOL("SGX535_NO_VPGEN", false)) {
+       vpgen535(c, set, xy, count, prim);
+       return;
+    }
+@@ -2500,7 +2542,7 @@
+ static void
+ rclip535(uint32_t *w, const struct sgxws_rt *r)
+ {
+-   if (debug_get_bool_option("SGX535_RCSWAP", false)) {
++   if (SGX_OPT_BOOL("SGX535_RCSWAP", false)) {
+       w[0] = 0x80000000 | (r->n.yt - 1);
+       w[1] = r->n.xt - 1;
+    } else {
+@@ -2933,7 +2975,34 @@
+ 
+    /* fragment: the constants and the secondary program that DMAs them, then
+     * the primary program that runs the shader */
++   /* perf 2026-12-14 (SGX_PERF_FSCACHE, default on): the slot's recent
++    * fragment constant blocks with the secondary programs that DMA them,
++    * by contents and task: a draw whose constants an earlier draw of the
++    * frame had (not only the last one) names the same program, so its TA
++    * state block can be the same too (skipped, or SGX_PERF_STCACHE's) */
++   bool fsc = false, fsc_hit = false;
++   uint32_t sec_task = 0;
++
+    if (fs->sec_dwords) {
++      sec_task = doutu_w0(c, fs->sec ? fs->sec : c->sec_wait, false, fs->sec_temps);
++      fsc = !d->fs_mem.dwords && !fs_ubos && !c->dev->state_always &&
++            fs->sec_dwords <= ARRAY_SIZE(c->fsc[0].k) &&
++            SGX_PERF_SWITCH("SGX_PERF_FSCACHE", true);
++      for (unsigned i = 0; fsc && i < c->n_fsc; i++) {
++         if (c->fsc[i].dwords == fs->sec_dwords && c->fsc[i].task == sec_task &&
++             c->fsc[i].u535 == fs->uniform535 &&
++             !memcmp(c->fsc[i].k, d->fs_consts, fs->sec_dwords * 4)) {
++            sec = c->fsc[i].prog;
++            rows = c->fsc[i].rows;
++            c->perf_fsc_hits++;
++            fsc_hit = true;
++            break;
++         }
++      }
++   }
++   if (fsc_hit) {
++      /* (sec, rows: an earlier draw's) */
++   } else if (fs->sec_dwords) {
+       /* the frame's last block again when the constants are (a memory
+        * block's address is new each draw) */
+       if (!d->fs_mem.dwords && !fs_ubos && c->last_u_va &&
+@@ -2983,17 +3052,26 @@
+       }
+       /* a task that waits for the DMA (wdf) before it ends: the empty task
+        * here locks the GPU up */
+-      sec = pds_dma_task(
+-         c, &c->pds_pix, u.va, fs->sec_dwords,
+-         doutu_w0(c, fs->sec ? fs->sec : c->sec_wait, false, fs->sec_temps), 4,
+-         &rows);
++      sec = pds_dma_task(c, &c->pds_pix, u.va, fs->sec_dwords, sec_task, 4,
++                         &rows);
++      if (fsc) {
++         unsigned i = c->n_fsc < ARRAY_SIZE(c->fsc) ? c->n_fsc++
++                                                     : c->fsc_next++ % ARRAY_SIZE(c->fsc);
++
++         memcpy(c->fsc[i].k, d->fs_consts, fs->sec_dwords * 4);
++         c->fsc[i].dwords = fs->sec_dwords;
++         c->fsc[i].task = sec_task;
++         c->fsc[i].u535 = fs->uniform535; /* (its block is packed: not the constants) */
++         c->fsc[i].prog = sec;
++         c->fsc[i].rows = rows;
++      }
+    } else {
+       sec = c->pds_empty_p;
+       rows = 1;
+    }
+    if (c->dev->core->forms == SGX_FORMS_535) {
+       /* the scissor: viewport-generate objects (vpgen535) as the 545's */
+-      if (!debug_get_bool_option("SGX535_NO_VPGEN", false))
++      if (!SGX_OPT_BOOL("SGX535_NO_VPGEN", false))
+          apply_clip(c, &st->clip);
+       /* Apple's 535 draw block (iOS capture cap-tri, r_00176000 +0x1e0):
+        * header 0xdfc7, ISPA | 0x100, ISPB colour mask, 0x0e000000, secondary
+@@ -3017,10 +3095,10 @@
+        * program: 0xf). Apple's uniform word 0x00078000 declared too few
+        * secondaries for a compiled program (sa9) and no pixel input for an
+        * iterated one (that locked the 3D up). */
+-      blk[n++] = ((fs->pa_dwords + (uint32_t)debug_get_num_option("SGX535_PA_EXTRA", 0)) & 0x7f) |
++      blk[n++] = ((fs->pa_dwords + (uint32_t)SGX_OPT_NUM("SGX535_PA_EXTRA", 0)) & 0x7f) |
+                  0x8000 | 3u << 16 |
+                  MIN2((fs->sec_dwords + 3) >> 2, 0x7fu) << 18 |
+-                 (fs->n_douti ? (uint32_t)debug_get_num_option("SGX535_PSIZE", 0xf) << 25 : 0);
++                 (fs->n_douti ? (uint32_t)SGX_OPT_NUM("SGX535_PSIZE", 0xf) << 25 : 0);
+       c->pix535_code_va = fs->code;
+       prim = pds_pixel(c, doutu_w0(c, fs->code, false, fs->temps), 0,
+                        fs->douti, fs->douti_tex, fs->douti_t3_clr,
+@@ -3038,15 +3116,15 @@
+        * (b0-5); SGX535_OUTSEL_OR adds bits (bring-up) */
+       blk[n++] = (vs->out_dwords << 24 | 0x1000 | (vs->point_size ? 0x100u : 0) |
+                   (vs->clip_planes & 0x3f)) |
+-                 (uint32_t)debug_get_num_option("SGX535_OUTSEL_OR", 0);
++                 (uint32_t)SGX_OPT_NUM("SGX535_OUTSEL_OR", 0);
+       blk[n++] = fui(1e-5f);
+       /* MTE: Apple's 0x00088000 with the cull mode in b0-1 (the 545's field) */
+-      blk[n++] = (uint32_t)debug_get_num_option("SGX535_MTE", 0x00088000 | (mte_ctrl(st) & 3));
++      blk[n++] = (uint32_t)SGX_OPT_NUM("SGX535_MTE", 0x00088000 | (mte_ctrl(st) & 3));
+       /* TSP: per set masks (tsp535), the F16 sets (Apple: vec4 F16 set 0
+        * = 7, 1; a texcoord vec2 = 1, 1) */
+       blk[n++] = tsp535(vs->tsp_sizes);
+-      blk[n++] = debug_get_num_option("SGX535_TSP1", vs->tsp_prec | d->tsp_f16);
+-      if (getenv("SGX_DUMP_PDS")) {
++      blk[n++] = SGX_OPT_NUM("SGX535_TSP1", vs->tsp_prec | d->tsp_f16);
++      if (SGX_ENV("SGX_DUMP_PDS")) {
+          fprintf(stderr, "BLK535");
+          for (unsigned k = 0; k < n; k++) fprintf(stderr, " %08x", blk[k]);
+          fprintf(stderr, "\n");
+@@ -3163,27 +3241,65 @@
+       }
+    }
+ 
+-vsec_part:
++vsec_part:;
+    /* vertex secondary attributes: the block's own address, then the driver
+     * constants 2/255, 1/255, 2/65535, 1/65535 [D], then the shader's constants
+     * from sa10 (the compiler's convention) */
+-   vsec = ring_alloc(&c->pds_vtx, vsec_dwords * 4, DMA_ALIGN);
+-   memset(vsec.p, 0, 40);
+-   vsec.p[0] = vsec.va;
+-   vsec.p[2] = f32(2.0f / 255);
+-   vsec.p[3] = f32(1.0f / 255);
+-   vsec.p[4] = f32(2.0f / 65535);
+-   vsec.p[5] = f32(1.0f / 65535);
+-   if (vs->const_dwords)
+-      memcpy(vsec.p + 10, d->vs_consts, vs->const_dwords * 4);
+-   for (unsigned j = 0; j < d->vs_mem.n_bases && d->vs_mem.dwords; j++)
+-      vsec.p[10 + d->vs_mem.base[j]] = vmem.va + 512 * j;
++   /* perf 2026-12-14 (SGX_PERF_VSEC, default on): the frame's last block
++    * and its DMA program again when the constants are the same and nothing
++    * in it is an address of this draw's (memory constants, uniform blocks);
++    * the fragment constants' last_u_va does the same */
++   bool vs_addr = d->vs_mem.dwords != 0;
++
+    for (unsigned i = 0; i < d->n_ubos; i++)
+-      if (!d->ubos[i].fs && d->ubos[i].sa >= 0 &&
+-          (unsigned)d->ubos[i].sa < vs->const_dwords)
+-         vsec.p[10 + d->ubos[i].sa] = ubo_va[i];
+-   sec = pds_dma_task(c, &c->pds_vtx, vsec.va, vsec_dwords,
+-                      doutu_w0(c, c->empty_v, true, 0), 0, &vrows);
++      vs_addr |= !d->ubos[i].fs && d->ubos[i].sa >= 0;
++   bool vreuse = !vs_addr && !c->dev->state_always &&
++                 SGX_PERF_SWITCH("SGX_PERF_VSEC", true);
++
++   if (vreuse && c->last_vsec_va && c->last_vsec_dwords == vsec_dwords &&
++       (!vs->const_dwords ||
++        !memcmp(c->last_vsec, d->vs_consts, vs->const_dwords * 4))) {
++      sec = c->last_vsec_prog;
++      vrows = c->last_vsec_rows;
++      c->perf_vsec_hits++;
++   } else {
++      vsec = ring_alloc(&c->pds_vtx, vsec_dwords * 4, DMA_ALIGN);
++      memset(vsec.p, 0, 40);
++      vsec.p[0] = vsec.va;
++      vsec.p[2] = f32(2.0f / 255);
++      vsec.p[3] = f32(1.0f / 255);
++      vsec.p[4] = f32(2.0f / 65535);
++      vsec.p[5] = f32(1.0f / 65535);
++      if (vs->const_dwords)
++         memcpy(vsec.p + 10, d->vs_consts, vs->const_dwords * 4);
++      for (unsigned j = 0; j < d->vs_mem.n_bases && d->vs_mem.dwords; j++)
++         vsec.p[10 + d->vs_mem.base[j]] = vmem.va + 512 * j;
++      for (unsigned i = 0; i < d->n_ubos; i++)
++         if (!d->ubos[i].fs && d->ubos[i].sa >= 0 &&
++             (unsigned)d->ubos[i].sa < vs->const_dwords)
++            vsec.p[10 + d->ubos[i].sa] = ubo_va[i];
++      sec = pds_dma_task(c, &c->pds_vtx, vsec.va, vsec_dwords,
++                         doutu_w0(c, c->empty_v, true, 0), 0, &vrows);
++      c->last_vsec_va = 0;
++      if (vreuse) {
++         if (c->last_vsec_cap < vs->const_dwords) {
++            uint32_t *m = realloc(c->last_vsec, vs->const_dwords * 4);
++
++            if (m) {
++               c->last_vsec = m;
++               c->last_vsec_cap = vs->const_dwords;
++            }
++         }
++         if (c->last_vsec_cap >= vs->const_dwords) {
++            if (vs->const_dwords)
++               memcpy(c->last_vsec, d->vs_consts, vs->const_dwords * 4);
++            c->last_vsec_dwords = vsec_dwords;
++            c->last_vsec_va = vsec.va;
++            c->last_vsec_prog = sec;
++            c->last_vsec_rows = vrows;
++         }
++      }
++   }
+    vdm_state(c, SGX_VDMCTRL_BLOCK_TYPE_PDS_STATE, sec, vrows,
+              SGX_VDMCTRL_STATE_KIND_DMA, vsec_dwords, 0);
+ 
+@@ -3213,7 +3329,7 @@
+ void
+ sgxws_trace_vdm(struct sgxws_ctx *c)
+ {
+-   if (!getenv("SGX535_TRACE"))
++   if (!SGX_ENV("SGX535_TRACE"))
+       return;
+    for (uint32_t va = c->vdm_start; va < c->vdm.bo.va + c->vdm.used; va += 4)
+       fprintf(stderr, "vdm @%08x %08x\n", va, c->vdm.bo.map[(va - c->vdm.bo.va) / 4]);
+@@ -3531,6 +3647,11 @@
+    }
+    ring_use_slot(&c->pds_pix, c->slot);
+    ring_use_slot(&c->pds_vtx, c->slot);
++   /* (perf: what the frames before left in the rings is gone; sgxws_begin
++    * empties these too) */
++   c->last_vsec_va = 0;
++   c->n_stc = c->stc_next = 0;
++   c->n_fsc = c->fsc_next = 0;
+    ring_use_slot(&c->gen, c->slot);
+    ring_use_slot(&c->vdm, c->slot);
+    return e;
+@@ -3603,7 +3724,7 @@
+        * [end f12 f3_20] (fixed vs535 programs; temporaries in the DOUTU) */
+       /* SGX535_VSPROG=HI:LO,...: these instead of the program (bring-up
+        * probes; the vertex end is still appended) */
+-      const char *vp = getenv("SGX535_VSPROG");
++      const char *vp = SGX_ENV("SGX535_VSPROG");
+       if (vp && strchr(vp, ':')) {
+          uint32_t *w2 = realloc(w, (32 + 2) * 8);
+          if (w2)
+@@ -3617,7 +3738,7 @@
+       } else {
+          put_code(w, &n, code, count);
+       }
+-      if (getenv("SGX535_VSDUMP")) {
++      if (SGX_ENV("SGX535_VSDUMP")) {
+          fprintf(stderr, "vs upload %u instrs, %u temps:", count, temps);
+          for (unsigned k = 0; k < count; k++)
+             fprintf(stderr, " %08x:%08x", (uint32_t)(code[k] >> 32), (uint32_t)code[k]);
+@@ -3879,16 +4000,16 @@
+     * 545's form has the plane there); SGX535_PCOEFF=a,b overrides the fields.
+     * TODO gl_FragDepth (depthf) on the 535. */
+    if (discard_pa >= 0 && depth_pa < 0 && c->dev->core->forms == SGX_FORMS_535 &&
+-       !code1 && count && !getenv("SGX535_FSPROG")) {
++       !code1 && count && !SGX_ENV("SGX535_FSPROG")) {
+       unsigned pa_a = 0, pa_b = plane_pa + 1;
+-      const char *pc = getenv("SGX535_PCOEFF");
++      const char *pc = SGX_ENV("SGX535_PCOEFF");
+ 
+       if (pc && strchr(pc, ','))
+          pa_a = strtoul(pc, NULL, 0), pa_b = strtoul(strchr(pc, ',') + 1, NULL, 0);
+       /* src2 = sa8 = the ISPA word (Apple's secondaries: sa5 0xe00f, sa7
+        * 0xee00, sa8 0x09d00300 = its ISPA; ours sa3/sa4 + sa8, sgx_draw.c) */
+       put(w, &n, 0xb0000000u | (pa_a & 0x7f) << 14 | (pa_b & 0x7f) << 7 |
+-                    ((uint32_t)debug_get_num_option("SGX535_PCOEFF_SA", 8) & 0x7f),
++                    ((uint32_t)SGX_OPT_NUM("SGX535_PCOEFF_SA", 8) & 0x7f),
+           0xf8300004u); /* pcoeff pa<a>, pa<b>, sa8 */
+       if (visible)
+          put(w, &n, ST_VISIBLE_LO, ST_VISIBLE_HI);
+@@ -3897,10 +4018,10 @@
+        * 0xee00 / sa8 ISPA, Apple's); SGX535_ATST_SRC2=4 = the 545's sa4 */
+       /* dst/src0: a scratch register after the plane (Apple's pa4 past
+        * v + plane), not the colour: atst8 writes its dst [HW] */
+-      unsigned scr = (unsigned)debug_get_num_option("SGX535_ATST_REG", plane_pa + 3);
++      unsigned scr = (unsigned)SGX_OPT_NUM("SGX535_ATST_REG", plane_pa + 3);
+       put(w, &n, 0xf0000180u | (scr & 0x7f) << 21 | (scr & 0x7f) << 14 |
+-                    ((uint32_t)debug_get_num_option("SGX535_ATST_SRC2", 7) & 0x7f),
+-          0xf9340406u | (debug_get_bool_option("SGX535_NOSEL34", false) ? 0 : 0x20u));
++                    ((uint32_t)SGX_OPT_NUM("SGX535_ATST_SRC2", 7) & 0x7f),
++          0xf9340406u | (SGX_OPT_BOOL("SGX535_NOSEL34", false) ? 0 : 0x20u));
+       /* the rest runs as a second phase, from DOUTU w1's pc: on 16 bytes */
+       if (n & 1)
+          put(w, &n, 0, 0xf8000140u); /* nop */
+@@ -3913,7 +4034,7 @@
+       } else if (!blend || !blend->blend) {
+          put(w, &n, 0xa0000000u | color_pa << 7, 0x28851001u); /* mov o0, pa<c> [end mask=1] */
+       }
+-      if (getenv("SGX_DUMP_USSE"))
++      if (SGX_ENV("SGX_DUMP_USSE"))
+          for (unsigned k = 0; k < n; k++)
+             fprintf(stderr, "USSE %08x %08x\n", w[2 * k], w[2 * k + 1]);
+       va = sgxws_usse_upload(c, false, w, n, NULL, 0);
+@@ -3984,7 +4105,7 @@
+    }
+    /* SGX535_FSPROG=HI:LO,...: the whole program instead (bring-up probes;
+     * the last one carries [end]) */
+-   const char *fp = c->dev->core->forms == SGX_FORMS_535 ? getenv("SGX535_FSPROG") : NULL;
++   const char *fp = c->dev->core->forms == SGX_FORMS_535 ? SGX_ENV("SGX535_FSPROG") : NULL;
+    if (fp && strchr(fp, ':')) {
+       uint32_t *w2 = realloc(w, 34 * 8);
+       if (w2)
+@@ -4039,7 +4160,7 @@
+          put(w, &n, 0xa0000000u | color_pa << 7, 0x28851001u);
+       }
+    }
+-   if (getenv("SGX_DUMP_USSE")) /* bring-up: the fragment program, "lo hi" (sgx-disasm -x) */
++   if (SGX_ENV("SGX_DUMP_USSE")) /* bring-up: the fragment program, "lo hi" (sgx-disasm -x) */
+       for (unsigned k = 0; k < n; k++)
+          fprintf(stderr, "USSE %08x %08x\n", w[2 * k], w[2 * k + 1]);
+    va = sgxws_usse_upload(c, false, w, n, NULL, 0);
+@@ -4116,6 +4237,9 @@
+    st->gpu_verts = c->gpu_verts;
+    st->state_sent = c->state_sent;
+    st->state_skipped = c->state_skipped;
++   st->perf_vsec_hits = c->perf_vsec_hits;
++   st->perf_stc_hits = c->perf_stc_hits;
++   st->perf_fsc_hits = c->perf_fsc_hits;
+    st->bo_allocs = c->dev->bo_allocs;
+    st->bo_cached = c->dev->bo_cached;
+    st->bo_busy = c->dev->bo_busy;
+@@ -4132,6 +4256,7 @@
+       c->dev->bo_allocs = c->dev->bo_cached = c->dev->bo_busy = 0;
+       c->dev->gem_made = c->dev->gem_closed = c->dev->code_resets = 0;
+       c->state_sent = c->state_skipped = 0;
++      c->perf_vsec_hits = c->perf_stc_hits = c->perf_fsc_hits = 0;
+       c->ns_flush = c->ns_cmd = c->ns_kick = c->ns_target_wait =
+          c->ns_slot_wait = 0;
+       c->ns_sync_wait = c->ns_fence_wait = c->ns_latency =
+--- a/src/gallium/winsys/sgx/drm/sgx_frame.h
++++ b/src/gallium/winsys/sgx/drm/sgx_frame.h
+@@ -222,6 +222,29 @@
+    uint32_t last_blk[32];
+    unsigned last_blk_n;
+    uint32_t *last_u, last_u_cap, last_u_dwords, last_u_va;
++   /* perf 2026-12-14 (SGX_PERF_VSEC): the frame's last vertex secondary
++    * block (its constants after the 10 fixed words) and the program that
++    * DMAs it, for draws with the same vertex constants */
++   uint32_t *last_vsec, last_vsec_cap, last_vsec_dwords, last_vsec_va,
++      last_vsec_prog, last_vsec_rows;
++   /* perf 2026-12-14 (SGX_PERF_STCACHE): this slot's recent TA state blocks
++    * and the VDM state programs that DMA them, for a block sent again (a
++    * scissor's two viewport-generate objects, text / bitmap / rect state
++    * taking turns); emptied when the frame begins */
++   struct {
++      uint32_t blk[32];
++      uint32_t n, dma, kind, va, rows;
++   } stc[8];
++   unsigned n_stc, stc_next;
++   /* perf 2026-12-14 (SGX_PERF_FSCACHE): this slot's recent fragment
++    * constant blocks (contents, the secondary task) and their programs */
++   struct {
++      uint32_t k[64];
++      uint32_t dwords, task, prog, rows;
++      bool u535;
++   } fsc[8];
++   unsigned n_fsc, fsc_next;
++   unsigned perf_vsec_hits, perf_stc_hits, perf_fsc_hits; /* (stats) */
+    /* the uniform blocks the frame has copied, by key (sgxws_ubo) */
+    struct {
+       uint64_t key;
+--- a/src/gallium/winsys/sgx/drm/sgxws.h
++++ b/src/gallium/winsys/sgx/drm/sgxws.h
+@@ -342,6 +342,9 @@
+    uint64_t gpu_indices, gpu_verts; /* what the VDM was given: indices, and the
+                                        vertices they index */
+    unsigned state_sent, state_skipped; /* draws' TA state blocks */
++   /* perf 2026-12-14: vertex secondary blocks reused (SGX_PERF_VSEC), TA
++    * state blocks sent from an earlier copy (SGX_PERF_STCACHE) */
++   unsigned perf_vsec_hits, perf_stc_hits, perf_fsc_hits;
+    unsigned bo_allocs, bo_cached, bo_busy; /* buffers allocated; from the
+                                               cache; cached ones still in use */
+    unsigned gem_live, gem_made, gem_closed, code_resets; /* GEM objects: live;
+--- a/src/gallium/winsys/sgx/drm/sgx_powervr_sgx.c
++++ b/src/gallium/winsys/sgx/drm/sgx_powervr_sgx.c
+@@ -51,6 +51,7 @@
+ #include "util/vma.h"
+ 
+ #include "sgx_frame.h"
++#include "sgx_opt.h"
+ 
+ /* A scene as two TA kicks: the frame's stream, then one with only the
+  * terminate words (what the powervr_sgx tests run: drm/tests) */
+@@ -1031,7 +1032,17 @@
+          uint32_t pitch = c->target.stride * 4,
+                   x1 = MIN2(d->x1, c->rt->w), y1 = MIN2(d->y1, c->rt->h);
+ 
+-         if (c->draws && x1 > d->x0 && y1 > d->y0)
++         /* perf 2026-12-14, SGX_PERF_NOTGTFL=1 (default off): no range for
++          * the target. The kernel cleans and invalidates a listed range
++          * before the job and invalidates it again after (a 640x960 window:
++          * past 256 KiB, a whole-cache flush each time, two a frame, and
++          * every hot line of the process lost). Without it the CPU's lines
++          * of the target are left alone: right while no CPU reads or writes
++          * the window buffer (GPU-composited SurfaceFlinger, HWC scanout).
++          * A CPU write still flushes it all (cpu_dirty, above); a CPU read
++          * through sgx_transfer_map marks it the same way (sgx_resource.c) */
++         if (c->draws && x1 > d->x0 && y1 > d->y0 &&
++             !SGX_PERF_SWITCH("SGX_PERF_NOTGTFL", false))
+             r[n++] = (struct drm_powervr_sgx_cache_range){
+                .handle = bo->handle,
+                .flags = DRM_POWERVR_SGX_CACHE_RANGE_FLAG_WRITE,
+--- a/src/gallium/drivers/sgx/sgx_context.c
++++ b/src/gallium/drivers/sgx/sgx_context.c
+@@ -185,12 +185,12 @@
+       (unsigned long long)ctx->stats.blit_cpu_px, ctx->stats.blit_cpu_ns * ms,
+       ctx->stats.rb_ns * ms, (unsigned long long)(ctx->stats.rb_bytes >> 10));
+    mesa_logi(
+-      "sgx stats: GPU draws were given %llu indices into %llu vertices (%.0f / %.0f a frame); TA state blocks %u sent, %u skipped; "
+-      "buffers %u allocated, %u from the cache (%u cached still in use)\n",
++      "sgx stats: GPU draws were given %llu indices into %llu vertices (%.0f / %.0f a frame); TA state blocks %u sent (%u from an earlier copy), %u skipped; "
++      "constant blocks reused: vertex %u, fragment %u; buffers %u allocated, %u from the cache (%u cached still in use)\n",
+       (unsigned long long)ws.gpu_indices, (unsigned long long)ws.gpu_verts,
+       ctx->stats.frames ? (double)ws.gpu_indices / ctx->stats.frames : 0.0,
+       ctx->stats.frames ? (double)ws.gpu_verts / ctx->stats.frames : 0.0,
+-      ws.state_sent, ws.state_skipped, ws.bo_allocs, ws.bo_cached, ws.bo_busy);
++      ws.state_sent, ws.perf_stc_hits, ws.state_skipped, ws.perf_vsec_hits, ws.perf_fsc_hits, ws.bo_allocs, ws.bo_cached, ws.bo_busy);
+    mesa_logi(           "sgx stats: GEM objects %u live (%llu KiB): %u made, %u closed, %u code chunks emptied; freed and held: %u for the GPU (%llu KiB), %u cached (%llu KiB)\n",
+            ws.gem_live, (unsigned long long)(ws.gem_bytes >> 10), ws.gem_made,
+            ws.gem_closed, ws.code_resets, ws.zombies,
+--- a/src/gallium/drivers/sgx/sgx_draw.c
++++ b/src/gallium/drivers/sgx/sgx_draw.c
+@@ -29,6 +29,7 @@
+ #include "sgx_program.h"
+ #include "sgx_resource.h"
+ #include "sgx_screen.h"
++#include "sgx_opt.h"
+ #include "sgx_texture.h"
+ 
+ /* A target's TA/3D structures, one set per target address while there are
+@@ -2383,7 +2384,7 @@
+             fsk[8] = sgxws_ispa535(&st, points ? SGXWS_POINTS : SGXWS_TRIANGLES);
+          }
+          /* bring-up (SGX535 discard): SGX535_DISC_SA=v3,v4 replaces the two words */
+-         const char *ds = getenv("SGX535_DISC_SA");
++         const char *ds = SGX_ENV("SGX535_DISC_SA");
+          if (ds && strchr(ds, ',')) {
+             fsk[3] = strtoul(ds, NULL, 0);
+             fsk[4] = strtoul(strchr(ds, ',') + 1, NULL, 0);
+--- a/src/gallium/drivers/sgx/sgx_resource.c
++++ b/src/gallium/drivers/sgx/sgx_resource.c
+@@ -24,6 +24,7 @@
+ #include "sgx_resource.h"
+ #include "sgx_core.h"
+ #include "sgx_screen.h"
++#include "sgx_opt.h"
+ #include "sgx_texture.h"
+ 
+ /* What a window or pbuffer is, and the colour buffers in a format that isn't
+@@ -1032,6 +1033,15 @@
+    uint8_t *base;
+    uint32_t stride;
+ 
++   /* perf 2026-12-14, SGX_PERF_NOTGTFL=1 (default off): renders into a
++    * shared target list no cache range for it (sgx_powervr_sgx.c
++    * cache_ranges), so the kernel no longer drops the CPU's lines of it
++    * after each render. A CPU read leaves lines: the next job that uses the
++    * buffer flushes all of it first, as after a CPU write */
++   if (res->shared && (usage & PIPE_MAP_READ) &&
++       SGX_PERF_SWITCH("SGX_PERF_NOTGTFL", false))
++      sgxws_bo_cpu_written(&res->bo);
++
+    /* A render target the frame being recorded writes: the CPU sees it once
+     * the render is done.  Everything else is either CPU memory or idle (the
+     * driver waits for every render). */
+--- a/src/gallium/drivers/sgx/sgx_texture.c
++++ b/src/gallium/drivers/sgx/sgx_texture.c
+@@ -21,6 +21,7 @@
+ #include "sgx_csb.h"
+ #include "sgx_resource.h"
+ #include "sgx_screen.h"
++#include "sgx_opt.h"
+ #include "sgx_texture.h"
+ 
+ #define TILE 16u
+@@ -285,9 +286,9 @@
+    if ((prsc->bind & PIPE_BIND_RENDER_TARGET) && prsc->screen &&
+        sgx_screen(prsc->screen)->core &&
+        sgx_screen(prsc->screen)->core->forms == SGX_FORMS_535 &&
+-       !debug_get_bool_option("SGX535_TWIDDLE_RT", false) &&
++       !SGX_OPT_BOOL("SGX535_TWIDDLE_RT", false) &&
+        (((const struct sgx_resource *)prsc)->lin535 ||
+-        debug_get_bool_option("SGX535_EAGER_LINEAR", false)))
++        SGX_OPT_BOOL("SGX535_EAGER_LINEAR", false)))
+       return false;
+    /* (a 2D array's layers are rendered into as 2D textures) */
+    return !((prsc->target == PIPE_TEXTURE_2D ||
+@@ -335,7 +336,7 @@
+    const struct sgx_screen *scr = prsc && prsc->screen ? sgx_screen(prsc->screen) : NULL;
+ 
+    if (!scr || !scr->core || scr->core->forms != SGX_FORMS_535 ||
+-       debug_get_bool_option("SGX535_TILE16", false))
++       SGX_OPT_BOOL("SGX535_TILE16", false))
+       n = MIN2(n, util_logbase2(TILE));
+    return n;
+ }
+@@ -1112,15 +1113,15 @@
+     * no_mipmaps bit means something else here). SGX535_T0_RAW=1: the 545's */
+    if (sgx_screen(prsc->screen)->core &&
+        sgx_screen(prsc->screen)->core->forms == SGX_FORMS_535 &&
+-       !debug_get_bool_option("SGX535_T0_RAW", false) &&
++       !SGX_OPT_BOOL("SGX535_T0_RAW", false) &&
+        !sgx_tex_word_chain(prsc)) {
+       t[0] &= ~(1u << 26);
+       t[0] |= 1u << 18;
+       if (mips)
+          t[0] &= ~(3u << 19);
+       if (mips) { /* bring-up */
+-         t[0] &= ~(uint32_t)debug_get_num_option("SGX535_T0_CLR", 0);
+-         t[0] |= (uint32_t)debug_get_num_option("SGX535_T0_SET", 0);
++         t[0] &= ~(uint32_t)SGX_OPT_NUM("SGX535_T0_CLR", 0);
++         t[0] |= (uint32_t)SGX_OPT_NUM("SGX535_T0_SET", 0);
+       }
+    }
+    /* T1: a cube map's layout from a DDK capture */
+@@ -1138,7 +1139,7 @@
+     * log2(h), not the 545's (w-1) << 12 | (h-1). SGX535_T1_RAW=1: the 545's */
+    if (sgx_screen(prsc->screen)->core &&
+        sgx_screen(prsc->screen)->core->forms == SGX_FORMS_535 &&
+-       !debug_get_bool_option("SGX535_T1_RAW", false) &&
++       !SGX_OPT_BOOL("SGX535_T1_RAW", false) &&
+        prsc->target == PIPE_TEXTURE_2D && !volume && twiddled(w, h))
+       t[1] = (t[1] & 0xff000000u) | util_logbase2(w) << 16 | util_logbase2(h);
+    /* (the draw brought the level-0 copy up to date: sgx_resource_cube0) */
+@@ -1158,7 +1159,7 @@
+                      sgx_screen(prsc->screen)->core &&
+                      sgx_screen(prsc->screen)->core->forms == SGX_FORMS_535 &&
+                      res->pitch == sgx_tex_lin_texels(prsc, prsc->width0) &&
+-                     !debug_get_bool_option("SGX535_STRIDED_IMPORT", false);
++                     !SGX_OPT_BOOL("SGX535_STRIDED_IMPORT", false);
+    if (lin_import) {
+       sgx_pack(&t[1], TEXSTATE_WORD1, t1)
+       {
+--- null
++++ b/src/gallium/winsys/sgx/drm/sgx_opt.h
+@@ -0,0 +1,105 @@
++/*
++ * Copyright © 2026 Joseph Telaak
++ * SPDX-License-Identifier: MIT
++ *
++ * Cached debug options for the hot paths (perf 2026-12-14).
++ *
++ * The bring-up knobs (SGX535_*, SGX_DUMP_*, ...) were looked up with
++ * debug_get_*_option() / getenv() at every use: ~15-25 lookups per draw on
++ * the SGX535 paths. On Android os_get_option() is getenv() and then, for an
++ * unset name, three __system_property_get() calls (debug.mesa.x, vendor.
++ * mesa.x, mesa.x) after lower-casing the name: each lookup a trie walk of
++ * the property area, every draw.
++ *
++ * SGX_OPT_* look each name up once per call site, the first time it runs,
++ * and keep the string. SGX_PERF_OPTCACHE=0 (setprop debug.mesa.sgx.perf.
++ * optcache 0) looks up at every use again, as before, so a knob can be
++ * changed while a process runs.
++ */
++#ifndef SGX_OPT_H
++#define SGX_OPT_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "util/os_misc.h"
++#include "util/u_debug.h"
++
++/* "looked up: not set" */
++__attribute__((unused)) static const char sgx_opt_unset_[1];
++
++/* SGX_PERF_OPTCACHE: 1 (default) cache, 0 look up every time */
++static inline bool
++sgx_perf_optcache(void)
++{
++   static int on = -1;
++   int v = __atomic_load_n(&on, __ATOMIC_RELAXED);
++
++   if (v < 0) {
++      v = debug_parse_bool_option(os_get_option("SGX_PERF_OPTCACHE"), true);
++      __atomic_store_n(&on, v, __ATOMIC_RELAXED);
++   }
++   return v;
++}
++
++/* the option's string (NULL: unset), from *slot once looked up; env: the
++ * environment only (the getenv() call sites), else os_get_option() */
++static inline const char *
++sgx_opt_lookup_(const char **slot, const char *name, bool env)
++{
++   const char *v;
++
++   if (!sgx_perf_optcache())
++      return env ? getenv(name) : os_get_option(name);
++   /* (relaxed: the string is reached through the pointer, an address
++    * dependency, which orders the reads on ARM; an acquire load is a dmb
++    * at every use, which on the Cortex-A8 waits for the write buffer, full
++    * of write-combined ring stores) */
++   v = __atomic_load_n(slot, __ATOMIC_RELAXED);
++   if (!v) {
++      const char *s = env ? getenv(name) : os_get_option(name);
++
++      /* (a copy: Android's value is a thread's buffer, reused) */
++      v = s ? strdup(s) : NULL;
++      if (!v)
++         v = sgx_opt_unset_;
++      __atomic_store_n(slot, v, __ATOMIC_RELEASE);
++   }
++   return v == sgx_opt_unset_ ? NULL : v;
++}
++
++/* one slot per call site */
++#define SGX_OPT_STR_(name, env)                                                \
++   __extension__({                                                             \
++      static const char *sgx_opt_slot_;                                        \
++      sgx_opt_lookup_(&sgx_opt_slot_, (name), (env));                          \
++   })
++
++/* os_get_option(name), cached */
++#define SGX_OPT_STR(name) SGX_OPT_STR_(name, false)
++/* getenv(name), cached */
++#define SGX_ENV(name) SGX_OPT_STR_(name, true)
++/* debug_get_num_option / debug_get_bool_option, cached (the default is
++ * applied at each use: it may differ from use to use) */
++#define SGX_OPT_NUM(name, dflt) debug_parse_num_option(SGX_OPT_STR(name), (dflt))
++#define SGX_OPT_BOOL(name, dflt)                                               \
++   debug_parse_bool_option(SGX_OPT_STR(name), (dflt))
++
++/*
++ * The other perf switches (SGX_PERF_<NAME>, Android debug.mesa.sgx.perf.
++ * <name>), read once per process.
++ */
++#define SGX_PERF_SWITCH(name, dflt)                                            \
++   __extension__({                                                             \
++      static int sgx_perf_v_ = -1;                                             \
++      int v_ = __atomic_load_n(&sgx_perf_v_, __ATOMIC_RELAXED);                \
++      if (v_ < 0) {                                                            \
++         v_ = debug_parse_bool_option(os_get_option(name), (dflt));            \
++         __atomic_store_n(&sgx_perf_v_, v_, __ATOMIC_RELAXED);                 \
++      }                                                                        \
++      (bool)v_;                                                                \
++   })
++
++#endif

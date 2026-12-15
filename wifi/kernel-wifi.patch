@@ -1,0 +1,912 @@
+--- a/drivers/mmc/host/Kconfig
++++ b/drivers/mmc/host/Kconfig
+@@ -149,6 +149,15 @@
+ 
+ 	  If unsure, say N.
+ 
++config MMC_SDHCI_T4
++	tristate "iPhone 4 (Apple A4 / S5L8930) Wi-Fi SDIO host"
++	depends on MMC_SDHCI && ARM && OF
++	help
++	  SDHCI 3.0 SDIO controller of the Apple A4 (PA 0x80000000) wired to
++	  the BCM4329 Wi-Fi chip, with the board power/reset sequence (PMGR
++	  gate 0x24, GPIO6 reset, D1815 PMU gpio defaults). No DT node needed.
++	  Use together with brcmfmac. If unsure, say N.
++
+ config MMC_SDHCI_PLTFM
+ 	tristate "SDHCI platform and OF driver helper"
+ 	depends on MMC_SDHCI
+--- a/drivers/mmc/host/Makefile
++++ b/drivers/mmc/host/Makefile
+@@ -11,6 +11,7 @@
+ obj-$(CONFIG_MMC_MXC)		+= mxcmmc.o
+ obj-$(CONFIG_MMC_MXS)		+= mxs-mmc.o
+ obj-$(CONFIG_MMC_SDHCI)		+= sdhci.o
++obj-$(CONFIG_MMC_SDHCI_T4)	+= sdhci-t4.o
+ obj-$(CONFIG_MMC_SDHCI_UHS2)	+= sdhci-uhs2.o
+ obj-$(CONFIG_MMC_SDHCI_PCI)	+= sdhci-pci.o
+ obj-$(CONFIG_MMC_SDHCI_BST)	        += sdhci-of-bst.o
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c
+@@ -897,11 +897,37 @@
+ 	host->caps |= MMC_CAP_NONREMOVABLE;
+ }
+ 
++/*
++ * iPhone 4 (Apple A4, BCM4329 with Apple 4.221 "nocis" firmware): the CIS has no
++ * FUNCE tuples, so the mmc core leaves max_blksize = 0 (byte-mode transfers would be
++ * 0 bytes long) and enable_timeout = 0. Use the values the working iDroid kernel used
++ * (mmc/core/sdio.c fix): F1 64 (512 gave CRC errors on F1), others 512, 1 s enable.
++ */
++static uint brcmf_sdiod_f2_blksz_4329 = 512;
++module_param_named(f2_blksz_4329, brcmf_sdiod_f2_blksz_4329, uint, 0444);
++MODULE_PARM_DESC(f2_blksz_4329, "BCM4329 F2 block size (upstream 128, iPhone 4 dhd 512)");
++
++static void brcmf_sdiod_nocis_fixup(struct sdio_func *func)
++{
++	if (!func)
++		return;
++	if (!func->max_blksize) {
++		func->max_blksize = func->num == 1 ? SDIO_FUNC1_BLOCKSIZE : 512;
++		brcmf_info("F%u: no CIS max block size, using %u\n", func->num,
++			   func->max_blksize);
++	}
++	if (!func->enable_timeout)
++		func->enable_timeout = 1000;
++}
++
+ int brcmf_sdiod_probe(struct brcmf_sdio_dev *sdiodev)
+ {
+ 	int ret = 0;
+ 	unsigned int f2_blksz = SDIO_FUNC2_BLOCKSIZE;
+ 
++	brcmf_sdiod_nocis_fixup(sdiodev->func1);
++	brcmf_sdiod_nocis_fixup(sdiodev->func2);
++
+ 	sdio_claim_host(sdiodev->func1);
+ 
+ 	ret = sdio_set_block_size(sdiodev->func1, SDIO_FUNC1_BLOCKSIZE);
+@@ -921,7 +947,7 @@
+ 		f2_blksz = SDIO_435X_FUNC2_BLOCKSIZE;
+ 		break;
+ 	case SDIO_DEVICE_ID_BROADCOM_4329:
+-		f2_blksz = SDIO_4329_FUNC2_BLOCKSIZE;
++		f2_blksz = brcmf_sdiod_f2_blksz_4329 ?: SDIO_4329_FUNC2_BLOCKSIZE;
+ 		break;
+ 	default:
+ 		break;
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c
+@@ -323,6 +323,16 @@
+ 					 */
+ #define BRCMF_IDLE_INTERVAL	1
+ 
++/*
++ * iPhone 4 BCM4329 (Apple 4.221 fw): after the idle clock-off the backplane clock
++ * request (F1 0x1000e) never completed again (-110 -> bus hang + SDIO IRQ storm) on
++ * the working iDroid dhd driver, which had to run with dhd_idletime = 0. 0 here
++ * disables the idle clock-off the same way; 1 = upstream behaviour.
++ */
++static int brcmf_sdio_idletime;
++module_param_named(sdio_idletime, brcmf_sdio_idletime, int, 0444);
++MODULE_PARM_DESC(sdio_idletime, "watchdog ticks before the idle clock-off (0 = never, upstream 1)");
++
+ #define KSO_WAIT_US 50
+ #define MAX_KSO_ATTEMPTS (PMU_MAX_TRANSITION_DLY/KSO_WAIT_US)
+ #define BRCMF_SDIO_MAX_ACCESS_ERRORS	5
+@@ -4531,7 +4541,7 @@
+ 
+ 	/* ...and initialize clock/power states */
+ 	bus->clkstate = CLK_SDONLY;
+-	bus->idletime = BRCMF_IDLE_INTERVAL;
++	bus->idletime = brcmf_sdio_idletime;
+ 	bus->idleclock = BRCMF_IDLE_ACTIVE;
+ 
+ 	/* SR state */
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.c
+@@ -163,6 +163,47 @@
+ }
+ BRCMF_EXPORT_SYMBOL_GPL(brcmf_fil_cmd_data_get);
+ 
++/*
++ * iPhone 4: Apple's BCM4329 4.221 "minioctl" firmware lacks some iovars (the working
++ * iDroid dhd driver had to fall back from the "auth" iovar to WLC_SET_AUTH). For the
++ * primary interface only, retry a failed iovar with the equivalent legacy ioctl.
++ * Called with proto_block held.
++ */
++static const struct {
++	const char *name;
++	u32 get, set;
++} brcmf_fil_legacy_ioctls[] = {
++	{ "auth", BRCMF_C_GET_AUTH, BRCMF_C_SET_AUTH },
++	{ "wpa_auth", BRCMF_C_GET_WPA_AUTH, BRCMF_C_SET_WPA_AUTH },
++	{ "wsec", BRCMF_C_GET_WSEC, BRCMF_C_SET_WSEC },
++	{ "wsec_key", 0, BRCMF_C_SET_KEY },
++};
++
++static s32
++brcmf_fil_legacy_fallback(struct brcmf_if *ifp, const char *name, void *data,
++			  u32 len, bool set, s32 err)
++{
++	u32 cmd;
++	s32 err2;
++	int i;
++
++	if (!err || ifp->fwil_fwerr || ifp->bsscfgidx != 0 || ifp->ifidx != 0)
++		return err;
++	for (i = 0; i < ARRAY_SIZE(brcmf_fil_legacy_ioctls); i++) {
++		if (strcmp(name, brcmf_fil_legacy_ioctls[i].name))
++			continue;
++		cmd = set ? brcmf_fil_legacy_ioctls[i].set :
++			    brcmf_fil_legacy_ioctls[i].get;
++		if (!cmd)
++			return err;
++		err2 = brcmf_fil_cmd_data(ifp, cmd, data, len, set);
++		brcmf_dbg(INFO, "iovar %s %s failed (%d), ioctl %u fallback: %d\n",
++			  name, set ? "set" : "get", err, cmd, err2);
++		return err2;
++	}
++	return err;
++}
++
+ static u32
+ brcmf_create_iovar(const char *name, const char *data, u32 datalen,
+ 		   char *buf, u32 buflen)
+@@ -203,6 +244,8 @@
+ 	if (buflen) {
+ 		err = brcmf_fil_cmd_data(ifp, BRCMF_C_SET_VAR, drvr->proto_buf,
+ 					 buflen, true);
++		err = brcmf_fil_legacy_fallback(ifp, name, (void *)data, len,
++						true, err);
+ 	} else {
+ 		err = -EPERM;
+ 		bphy_err(drvr, "Creating iovar failed\n");
+@@ -230,6 +273,9 @@
+ 					 buflen, false);
+ 		if (err == 0)
+ 			memcpy(data, drvr->proto_buf, len);
++		else
++			err = brcmf_fil_legacy_fallback(ifp, name, data, len,
++							false, err);
+ 	} else {
+ 		err = -EPERM;
+ 		bphy_err(drvr, "Creating iovar failed\n");
+@@ -310,6 +356,7 @@
+ 	if (buflen) {
+ 		err = brcmf_fil_cmd_data(ifp, BRCMF_C_SET_VAR, drvr->proto_buf,
+ 					 buflen, true);
++		err = brcmf_fil_legacy_fallback(ifp, name, data, len, true, err);
+ 	} else {
+ 		err = -EPERM;
+ 		bphy_err(drvr, "Creating bsscfg failed\n");
+@@ -337,6 +384,9 @@
+ 					 buflen, false);
+ 		if (err == 0)
+ 			memcpy(data, drvr->proto_buf, len);
++		else
++			err = brcmf_fil_legacy_fallback(ifp, name, data, len,
++							false, err);
+ 	} else {
+ 		err = -EPERM;
+ 		bphy_err(drvr, "Creating bsscfg failed\n");
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.h
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.h
+@@ -63,6 +63,8 @@
+ #define BRCMF_C_SET_WSEC			134
+ #define BRCMF_C_GET_PHY_NOISE			135
+ #define BRCMF_C_GET_BSS_INFO			136
++#define BRCMF_C_GET_WPA_AUTH			164	/* iPhone 4 iovar fallback */
++#define BRCMF_C_SET_WPA_AUTH			165
+ #define BRCMF_C_GET_GET_PKTCNTS			137
+ #define BRCMF_C_GET_BANDLIST			140
+ #define BRCMF_C_SET_SCB_TIMEOUT			158
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+@@ -1200,6 +1200,11 @@
+ 	cfg->scan_request = NULL;
+ 
+ 	timer_delete_sync(&cfg->escan_timeout);
++	if (cfg->escan_info.iscan_active) {
++		cfg->escan_info.iscan_active = false;
++		cfg->escan_info.iscan_req = NULL;
++		cancel_delayed_work(&cfg->escan_info.iscan_work);
++	}
+ 
+ 	if (fw_abort) {
+ 		/* Do a scan abort to stop the driver's scan engine */
+@@ -1440,8 +1445,8 @@
+ }
+ 
+ static s32
+-brcmf_run_escan(struct brcmf_cfg80211_info *cfg, struct brcmf_if *ifp,
+-		struct cfg80211_scan_request *request)
++brcmf_run_escan_action(struct brcmf_cfg80211_info *cfg, struct brcmf_if *ifp,
++		       struct cfg80211_scan_request *request, u16 action)
+ {
+ 	struct brcmf_pub *drvr = cfg->pub;
+ 	s32 params_size = BRCMF_SCAN_PARAMS_V2_FIXED_SIZE +
+@@ -1485,10 +1490,31 @@
+ 		params = params_v1;
+ 	}
+ 
+-	params->action = cpu_to_le16(WL_ESCAN_ACTION_START);
++	params->action = cpu_to_le16(action);
+ 	params->sync_id = cpu_to_le16(0x1234);
+ 
+-	err = brcmf_fil_iovar_data_set(ifp, "escan", params, params_size);
++	if (!cfg->escan_info.iscan) {
++		err = brcmf_fil_iovar_data_set(ifp, "escan", params, params_size);
++		if (err == -EBADE &&
++		    !brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SCAN_V2)) {
++			/* iPhone 4 Apple BCM4329 4.221 fw: no escan (the working
++			 * dhd driver used iscan) -> legacy incremental scan */
++			brcmf_info("firmware has no escan, using iscan\n");
++			cfg->escan_info.iscan = true;
++		}
++	}
++	if (cfg->escan_info.iscan) {
++		/* wl_iscan_params = escan v1 layout, sync_id -> scan_duration 0 */
++		params->version = cpu_to_le32(BRCMF_ISCAN_REQ_VERSION);
++		params->sync_id = 0;
++		err = brcmf_fil_iovar_data_set(ifp, "iscan", params, params_size);
++		if (!err) {
++			cfg->escan_info.iscan_req = request;
++			cfg->escan_info.iscan_active = true;
++			schedule_delayed_work(&cfg->escan_info.iscan_work,
++					      msecs_to_jiffies(BRCMF_ISCAN_POLL_MS));
++		}
++	}
+ 	if (err) {
+ 		if (err == -EBUSY)
+ 			brcmf_dbg(INFO, "system busy : escan canceled\n");
+@@ -1503,6 +1529,21 @@
+ }
+ 
+ static s32
++brcmf_run_escan(struct brcmf_cfg80211_info *cfg, struct brcmf_if *ifp,
++		struct cfg80211_scan_request *request)
++{
++	return brcmf_run_escan_action(cfg, ifp, request, WL_ESCAN_ACTION_START);
++}
++
++/* iscan only (escan_info.iscan is set): resume a paused incremental scan */
++static s32
++brcmf_iscan_continue(struct brcmf_cfg80211_info *cfg, struct brcmf_if *ifp,
++		     struct cfg80211_scan_request *request)
++{
++	return brcmf_run_escan_action(cfg, ifp, request, BRCMF_ISCAN_ACTION_CONTINUE);
++}
++
++static s32
+ brcmf_do_escan(struct brcmf_if *ifp, struct cfg80211_scan_request *request)
+ {
+ 	struct brcmf_cfg80211_info *cfg = ifp->drvr->config;
+@@ -3436,7 +3477,8 @@
+ 
+ 	bss_list = (struct brcmf_scan_results *)cfg->escan_info.escan_buf;
+ 	if (bss_list->count != 0 &&
+-	    bss_list->version != BRCMF_BSS_INFO_VERSION) {
++	    bss_list->version != BRCMF_BSS_INFO_VERSION &&
++	    bss_list->version != BRCMF_BSS_INFO_VERSION_108) {
+ 		bphy_err(drvr, "Version %d != WL_BSS_INFO_VERSION\n",
+ 			 bss_list->version);
+ 		return -EOPNOTSUPP;
+@@ -3747,10 +3789,139 @@
+ 	return 0;
+ }
+ 
++/*
++ * iPhone 4: legacy incremental scan (as the iDroid bcm4329 dhd/wl_iw driver): poll the
++ * "iscanresults" iovar (one BCDC message, <= 1518 bytes, i.e. a few BSSes per page),
++ * WL_SCAN_RESULTS_PARTIAL -> "iscan" action CONTINUE, PENDING -> poll again, SUCCESS ->
++ * report. Results are merged into escan_buf so the escan completion path is reused.
++ */
++static void brcmf_iscan_add_bss(struct brcmf_cfg80211_info *cfg,
++				struct brcmf_bss_info_le *bi, u32 bi_length)
++{
++	struct brcmf_scan_results *list =
++		(struct brcmf_scan_results *)cfg->escan_info.escan_buf;
++	struct brcmf_bss_info_le *bss = NULL;
++	u32 i;
++
++	if (bi_length > BRCMF_ESCAN_BUF_SIZE - list->buflen)
++		return;
++	if (!(cfg_to_wiphy(cfg)->interface_modes & BIT(NL80211_IFTYPE_ADHOC)) &&
++	    (le16_to_cpu(bi->capability) & WLAN_CAPABILITY_IBSS))
++		return;
++	for (i = 0; i < list->count; i++) {
++		bss = bss ? (struct brcmf_bss_info_le *)
++			((unsigned char *)bss + le32_to_cpu(bss->length)) :
++			list->bss_info_le;
++		if (brcmf_compare_update_same_bss(cfg, bss, bi))
++			return;
++	}
++	memcpy(&cfg->escan_info.escan_buf[list->buflen], bi, bi_length);
++	list->version = le32_to_cpu(bi->version);
++	list->buflen += bi_length;
++	list->count++;
++}
++
++static void brcmf_iscan_finish(struct brcmf_cfg80211_info *cfg,
++			       struct brcmf_if *ifp, bool aborted)
++{
++	cfg->escan_info.escan_state = WL_ESCAN_STATE_IDLE;
++	cfg->escan_info.iscan_active = false;
++	if (cfg->int_escan_map || cfg->scan_request) {
++		brcmf_inform_bss(cfg);
++		brcmf_notify_escan_complete(cfg, ifp, aborted, false);
++	}
++}
++
++static void brcmf_iscan_worker(struct work_struct *work)
++{
++	struct escan_info *escan = container_of(to_delayed_work(work),
++						struct escan_info, iscan_work);
++	struct brcmf_cfg80211_info *cfg = container_of(escan,
++					struct brcmf_cfg80211_info, escan_info);
++	struct brcmf_if *ifp = escan->ifp;
++	u32 status, count, off, i, len;
++	__le32 *hdr;
++	u8 *buf;
++	s32 err;
++
++	if (!escan->iscan_active || escan->escan_state != WL_ESCAN_STATE_SCANNING)
++		return;
++	buf = kzalloc(BRCMF_ISCAN_BUF_LEN, GFP_KERNEL);
++	if (!buf) {
++		brcmf_iscan_finish(cfg, ifp, true);
++		return;
++	}
++	hdr = (__le32 *)buf;	/* status, buflen, version, count, bss_info[] */
++	hdr[1] = cpu_to_le32(BRCMF_ISCAN_BUF_LEN - 4);
++	err = brcmf_fil_iovar_data_get(ifp, "iscanresults", buf,
++				       BRCMF_ISCAN_BUF_LEN);
++	if (err) {
++		bphy_err(cfg->pub, "iscanresults failed (%d)\n", err);
++		kfree(buf);
++		brcmf_iscan_finish(cfg, ifp, true);
++		return;
++	}
++	status = le32_to_cpu(hdr[0]);
++	count = le32_to_cpu(hdr[3]);
++	off = 16;
++	for (i = 0; i < count; i++) {
++		struct brcmf_bss_info_le *bi = (struct brcmf_bss_info_le *)(buf + off);
++
++		if (off + offsetof(struct brcmf_bss_info_le, SNR) > BRCMF_ISCAN_BUF_LEN)
++			break;
++		len = le32_to_cpu(bi->length);
++		if (len < offsetof(struct brcmf_bss_info_le, SNR) ||
++		    len > BRCMF_ISCAN_BUF_LEN - off)
++			break;
++		brcmf_iscan_add_bss(cfg, bi, len);
++		off += len;
++	}
++	kfree(buf);
++	brcmf_dbg(SCAN, "iscan status %u, %u bss\n", status, count);
++
++	switch (status) {
++	case BRCMF_ISCAN_RESULTS_PARTIAL:
++		/* the scan engine paused (results buffer full): continue it */
++		{
++			struct cfg80211_scan_request *req = escan->iscan_req;
++
++			escan->iscan_active = false;	/* re-set by run_escan */
++			err = brcmf_iscan_continue(cfg, ifp, req);
++			if (err)
++				brcmf_iscan_finish(cfg, ifp, true);
++		}
++		break;
++	case BRCMF_ISCAN_RESULTS_PENDING:
++		schedule_delayed_work(&escan->iscan_work,
++				      msecs_to_jiffies(BRCMF_ISCAN_POLL_MS));
++		break;
++	case BRCMF_ISCAN_RESULTS_SUCCESS:
++		brcmf_iscan_finish(cfg, ifp, false);
++		break;
++	default:	/* aborted / no memory: report what we have */
++		brcmf_iscan_finish(cfg, ifp, true);
++		break;
++	}
++}
++
++static s32 brcmf_iscan_complete_handler(struct brcmf_if *ifp,
++					const struct brcmf_event_msg *e,
++					void *data)
++{
++	struct brcmf_cfg80211_info *cfg = ifp->drvr->config;
++
++	if (cfg->escan_info.iscan_active)
++		mod_delayed_work(system_wq, &cfg->escan_info.iscan_work, 0);
++	return 0;
++}
++
+ static void brcmf_init_escan(struct brcmf_cfg80211_info *cfg)
+ {
+ 	brcmf_fweh_register(cfg->pub, BRCMF_E_ESCAN_RESULT,
+ 			    brcmf_cfg80211_escan_handler);
++	brcmf_fweh_register(cfg->pub, BRCMF_E_SCAN_COMPLETE,
++			    brcmf_iscan_complete_handler);
++	INIT_DELAYED_WORK(&cfg->escan_info.iscan_work, brcmf_iscan_worker);
+ 	cfg->escan_info.escan_state = WL_ESCAN_STATE_IDLE;
+ 	/* Init scan_timeout timer */
+ 	timer_setup(&cfg->escan_timeout, brcmf_escan_timeout, 0);
+@@ -8524,6 +8695,8 @@
+ 	wiphy_unregister(cfg->wiphy);
+ 	wl_deinit_priv(cfg);
+ 	cancel_work_sync(&cfg->escan_timeout_work);
++	cfg->escan_info.iscan_active = false;
++	cancel_delayed_work_sync(&cfg->escan_info.iscan_work);
+ 	brcmf_free_wiphy(cfg->wiphy);
+ 	kfree(cfg);
+ }
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.h
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.h
+@@ -49,6 +49,16 @@
+ #define BRCMF_ESCAN_TIMER_INTERVAL_MS	10000	/* E-Scan timeout */
+ 
+ #define WL_ESCAN_ACTION_START		1
++
++/* iPhone 4 (BCM4329 Apple 4.221 fw, no escan): legacy iscan, see brcmf_iscan_worker() */
++#define BRCMF_ISCAN_REQ_VERSION		1
++#define BRCMF_ISCAN_ACTION_CONTINUE	2
++#define BRCMF_ISCAN_POLL_MS		250
++#define BRCMF_ISCAN_BUF_LEN		1500	/* + "iscanresults\0" <= 1518 (BCDC) */
++#define BRCMF_ISCAN_RESULTS_SUCCESS	0
++#define BRCMF_ISCAN_RESULTS_PARTIAL	1
++#define BRCMF_ISCAN_RESULTS_PENDING	2
++#define BRCMF_BSS_INFO_VERSION_108	108	/* 4329 fw: v109 layout minus SNR */
+ #define WL_ESCAN_ACTION_CONTINUE	2
+ #define WL_ESCAN_ACTION_ABORT		3
+ 
+@@ -292,6 +302,11 @@
+ 	struct brcmf_if *ifp;
+ 	s32 (*run)(struct brcmf_cfg80211_info *cfg, struct brcmf_if *ifp,
+ 		   struct cfg80211_scan_request *request);
++	/* iPhone 4: legacy incremental scan ("iscan") when the firmware has no escan */
++	bool iscan;			/* escan unsupported: always use iscan */
++	bool iscan_active;		/* an iscan is running */
++	struct cfg80211_scan_request *iscan_req;
++	struct delayed_work iscan_work;	/* polls "iscanresults" */
+ };
+ 
+ /**
+--- /dev/null
++++ b/drivers/mmc/host/sdhci-t4.c
+@@ -0,0 +1,435 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * sdhci-t4: iPhone 4 (n90/n92, Apple A4 / S5L8930) Wi-Fi SDIO host on mainline Linux.
++ *
++ * Port of the working iDroid 3.0 glue (arch/arm/mach-s5l8930/a4-sdio.c, 2026-11-28 /
++ * 2026-12-07) plus the iDroid mmc core fixes, done from a module so that neither the DT
++ * nor the built-in mmc core has to change (no new zImage needed):
++ *
++ *  - SDIO controller = plain SDHCI 3.00 at PA 0x80000000 (caps 0x69A530B0, PIO only),
++ *    IRQ 0x26 = VIC1 line 6, PMGR clock gate 0x24 (reg 0xBF1010A0).
++ *  - BCM4329 reset = GPIO 0x006 (pin cfg 0xBFA00018: 0x212 out-low = reset, 0x213 out-high = run),
++ *    openiBoot sequence: low 12 ms, high, wait 150 ms.
++ *  - PMU (Dialog D1815 on I2C0 PA 0x83200000, 8-bit addr 0xE8) "gpio-activate-defaults":
++ *    without them the chip never answers CMD5. Table = the working iDroid kernel (2026-12-07,
++ *    openiBoot values for gpio2/8/9, needed after an iOS/iBEC app boot). Polled I2C, same
++ *    register sequence as tools/pmutool.c. Each register is read first and only written when
++ *    the masked value differs; every write is read back and logged.
++ *  - CIS has no FUNCE: max_dtr 0 would switch the SD clock OFF (every CMD52 times out).
++ *    iDroid patched mmc/core/sdio.c; here the host's init_card() sets card->quirk_max_rate
++ *    (mmc_sdio_get_max_clock() = min_not_zero(cis max_dtr, quirk_max_rate)) -> 25 MHz.
++ *    The per-function max_blksize / enable_timeout defaults are applied in brcmfmac
++ *    (bcmsdh.c, brcmf_sdiod_probe) because the functions do not exist yet at init_card time.
++ *  - Multi-block CMD53 failed on iDroid -> SDHCI_QUIRK_NO_MULTIBLOCK (param multiblock=1 undoes).
++ *  - SDIO IRQ storm brake (iDroid: mmc/core/sdio_irq.c): card IRQs are delivered with
++ *    MMC_CAP2_SDIO_IRQ_NOTHREAD (normal-priority sdio_irq_work, no RT ksdioirqd), and the
++ *    re-arm (ack_sdio_irq) is deferred by one tick when more than brake_per_tick IRQs arrive
++ *    in one jiffy. Hard guard: storm_max IRQ/s for 2 s in a row -> BCM4329 held in reset.
++ *    poll=1 = no card IRQ at all, the core polls CCCR INTx every 10 ms (slow, safest).
++ *
++ * No DT node: fixed SoC addresses (like t4nand). Load before brcmfmac:
++ *   insmod sdhci-t4.ko            (params: pmu=1 multiblock=0 poll=0 max_hz=25000000)
++ *   echo 1 > /sys/module/sdhci_t4/parameters/hold_reset   -> park the chip (rescue)
++ */
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/io.h>
++#include <linux/delay.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/irqdomain.h>
++#include <linux/jiffies.h>
++#include <linux/timer.h>
++#include <linux/workqueue.h>
++#include <linux/mmc/host.h>
++#include <linux/mmc/card.h>
++#include "sdhci.h"
++
++#define T4_PA_SDIO		0x80000000
++#define T4_SDIO_SIZE		0x100
++#define T4_SDIO_VIC1_LINE	6		/* IRQ 0x26 */
++#define T4_PA_VIC1		0xBF210000
++
++#define T4_PA_PMGR_GATE_SDIO	0xBF1010A0	/* PMGR 0xBF100000 + 0x1010 + 4 * 0x24 */
++
++#define T4_PA_WLAN_RESET	0xBFA00018	/* GPIO 0x006 pin config */
++#define T4_PIN_OUT_LOW		0x212
++#define T4_PIN_OUT_HIGH		0x213
++
++#define T4_PA_I2C0		0x83200000
++#define T4_PMU_ADDR		0xE8
++#define T4_PMU_GPIO0		0x50
++
++static bool pmu = true;
++module_param(pmu, bool, 0444);
++MODULE_PARM_DESC(pmu, "apply the iOS PMU gpio-activate-defaults (needed for CMD5)");
++static bool multiblock;
++module_param(multiblock, bool, 0444);
++MODULE_PARM_DESC(multiblock, "allow multi-block CMD53 (failed on iDroid)");
++static bool poll;
++module_param(poll, bool, 0444);
++MODULE_PARM_DESC(poll, "no SDIO card interrupt, poll CCCR INTx every 10 ms");
++static uint max_hz = 25000000;
++module_param(max_hz, uint, 0444);
++MODULE_PARM_DESC(max_hz, "SDIO clock when the CIS has no TPLFE_MAX_TRAN_SPEED");
++static uint brake_per_tick = 64;
++module_param(brake_per_tick, uint, 0644);
++MODULE_PARM_DESC(brake_per_tick, "card IRQs per jiffy before re-arming is deferred one tick");
++static uint storm_max = 100000;
++module_param(storm_max, uint, 0644);
++MODULE_PARM_DESC(storm_max, "card IRQs/s (2 s in a row) that park the BCM4329 in reset");
++
++struct t4_sdio {
++	struct platform_device *pdev;
++	struct sdhci_host *host;
++	void __iomem *reset_pin;
++	void (*orig_ack)(struct mmc_host *mmc);
++	struct delayed_work rearm;
++	struct timer_list storm_timer;
++	unsigned long brake_jiffy;
++	unsigned int brake_count;
++	atomic_t irqs;
++	unsigned int storm_hits;
++	bool parked;
++	bool added;
++};
++
++static struct t4_sdio *t4;
++
++/* ---- PMU (polled I2C0, copy of tools/pmutool.c / iDroid a4-sdio.c) ------------------- */
++static const u8 t4_pmu_gpio_activate[10][2] = {
++	{0x00, 0x00}, {0x00, 0x00}, {0x02, 0x02}, {0x00, 0x00}, {0xff, 0x49},
++	{0x02, 0x00}, {0x00, 0x00}, {0xff, 0x80}, {0xff, 0x0b}, {0xff, 0xbb},
++};
++
++static int t4_pmu_xfer(void __iomem *i2c, int write, u8 reg, u8 *buf, int len)
++{
++	u32 st = 0;
++	int i, t;
++
++	writel(readl(i2c + 0x0C), i2c + 0x0C);	/* clear stale status */
++	writel(T4_PMU_ADDR >> 1, i2c + 0x00);
++	writel(0, i2c + 0x14);
++	writel(reg, i2c + 0x10);
++	writel(len, i2c + 0x18);
++	if (write)
++		for (i = 0; i < len; i++)
++			writel(buf[i], i2c + 0x20);
++	writel((write ? 1 : 0) | 4, i2c + 0x24);
++	for (t = 0; t < 2000 && !(st = readl(i2c + 0x0C)); t++)
++		udelay(50);
++	if (!st)
++		return -ETIMEDOUT;
++	if (st & 0x20) {
++		writel(st, i2c + 0x0C);
++		return -EIO;
++	}
++	if (!write)
++		for (i = 0; i < len; i++)
++			buf[i] = readl(i2c + 0x20);
++	writel(st, i2c + 0x0C);
++	return 0;
++}
++
++static void t4_pmu_apply_gpio_defaults(struct device *dev)
++{
++	void __iomem *i2c = ioremap(T4_PA_I2C0, 0x100);
++	u8 old, v, rb;
++	int i, ret;
++
++	if (!i2c) {
++		dev_err(dev, "PMU: cannot map I2C0\n");
++		return;
++	}
++	for (i = 0; i < 10; i++) {
++		u8 mask = t4_pmu_gpio_activate[i][0], val = t4_pmu_gpio_activate[i][1];
++
++		if (!mask)
++			continue;
++		ret = t4_pmu_xfer(i2c, 0, T4_PMU_GPIO0 + i, &old, 1);
++		if (ret) {
++			dev_err(dev, "PMU: read gpio%d (0x%02x) failed %d, not writing\n",
++				i, T4_PMU_GPIO0 + i, ret);
++			continue;
++		}
++		v = (old & ~mask) | (val & mask);
++		if (v == old) {
++			dev_info(dev, "PMU gpio%d = 0x%02x (ok)\n", i, old);
++			continue;
++		}
++		ret = t4_pmu_xfer(i2c, 1, T4_PMU_GPIO0 + i, &v, 1);
++		if (!ret)
++			ret = t4_pmu_xfer(i2c, 0, T4_PMU_GPIO0 + i, &rb, 1);
++		dev_info(dev, "PMU gpio%d 0x%02x -> 0x%02x%s (readback 0x%02x)\n", i, old, v,
++			 ret ? " FAILED" : "", ret ? 0 : rb);
++	}
++	iounmap(i2c);
++}
++
++/* ---- clock gate 0x24 (openiBoot clock_gate_switch) ------------------------------------ */
++static int t4_sdio_gate_on(void)
++{
++	void __iomem *r = ioremap(T4_PA_PMGR_GATE_SDIO, 4);
++	int i, ret = -ETIMEDOUT;
++
++	if (!r)
++		return -ENOMEM;
++	writel(readl(r) | 0xF, r);
++	for (i = 0; i < 100000; i++) {
++		u32 v = readl(r);
++
++		if (((v ^ (v >> 4)) & 0xF) == 0) {
++			ret = 0;
++			break;
++		}
++		udelay(1);
++	}
++	pr_info("sdhci-t4: gate 0x24 %s (0x%08x)\n", ret ? "TIMEOUT" : "on", readl(r));
++	iounmap(r);
++	return ret;
++}
++
++static void t4_wlan_reset(bool hold)
++{
++	if (!t4 || !t4->reset_pin)
++		return;
++	writel(hold ? T4_PIN_OUT_LOW : T4_PIN_OUT_HIGH, t4->reset_pin);
++}
++
++/* writing 1 parks the BCM4329 (releases DAT1 = stops a storm); 0 is refused: rmmod/insmod */
++static int hold_reset_set(const char *val, const struct kernel_param *kp)
++{
++	bool v;
++	int ret = kstrtobool(val, &v);
++
++	if (ret)
++		return ret;
++	if (!v)
++		return -EINVAL;
++	if (t4) {
++		t4->parked = true;
++		t4_wlan_reset(true);
++		pr_warn("sdhci-t4: BCM4329 held in reset (user request)\n");
++	}
++	return 0;
++}
++static const struct kernel_param_ops hold_reset_ops = { .set = hold_reset_set };
++module_param_cb(hold_reset, &hold_reset_ops, NULL, 0200);
++MODULE_PARM_DESC(hold_reset, "write 1: hold the BCM4329 in reset (rescue)");
++
++/* ---- SDIO IRQ brake / storm guard ---------------------------------------------------- */
++static void t4_rearm_work(struct work_struct *w)
++{
++	struct mmc_host *mmc = t4->host->mmc;
++
++	if (!t4->parked)
++		t4->orig_ack(mmc);
++}
++
++static void t4_ack_sdio_irq(struct mmc_host *mmc)
++{
++	atomic_inc(&t4->irqs);
++	if (t4->parked)
++		return;			/* chip in reset: leave the card interrupt masked */
++	if (t4->brake_jiffy != jiffies) {
++		t4->brake_jiffy = jiffies;
++		t4->brake_count = 0;
++	} else if (++t4->brake_count > brake_per_tick) {
++		t4->brake_count = 0;
++		schedule_delayed_work(&t4->rearm, 1);
++		return;
++	}
++	t4->orig_ack(mmc);
++}
++
++static void t4_storm_check(struct timer_list *tl)
++{
++	unsigned int rate = atomic_xchg(&t4->irqs, 0);
++
++	t4->storm_hits = rate > storm_max ? t4->storm_hits + 1 : 0;
++	if (t4->storm_hits >= 2 && !t4->parked) {
++		t4->parked = true;
++		t4_wlan_reset(true);
++		pr_err("sdhci-t4: SDIO IRQ storm (%u/s) - BCM4329 held in reset\n", rate);
++		return;
++	}
++	mod_timer(&t4->storm_timer, jiffies + HZ);
++}
++
++/* ---- sdhci glue ---------------------------------------------------------------------- */
++static void t4_init_card(struct mmc_host *mmc, struct mmc_card *card)
++{
++	/* CIS has no FUNCE: cis.max_dtr stays 0 -> min_not_zero() picks this */
++	card->quirk_max_rate = max_hz;
++	dev_info(mmc_dev(mmc), "init_card: quirk_max_rate %u Hz\n", max_hz);
++}
++
++static const struct sdhci_ops t4_sdhci_ops = {
++	.set_clock = sdhci_set_clock,
++	.set_bus_width = sdhci_set_bus_width,
++	.reset = sdhci_reset,
++	.set_uhs_signaling = sdhci_set_uhs_signaling,
++};
++
++static int t4_map_irq(void)
++{
++	struct device_node *np;
++	struct irq_domain *d;
++
++	for (np = of_find_compatible_node(NULL, NULL, "arm,pl192-vic"); np;
++	     np = of_find_compatible_node(np, NULL, "arm,pl192-vic")) {
++		struct resource r;
++
++		if (!of_address_to_resource(np, 0, &r) && r.start == T4_PA_VIC1)
++			break;
++	}
++	if (!np)
++		return -ENODEV;
++	d = irq_find_host(np);
++	of_node_put(np);
++	if (!d)
++		return -ENODEV;
++	return irq_create_mapping(d, T4_SDIO_VIC1_LINE) ?: -EINVAL;
++}
++
++static int __init t4_sdio_init(void)
++{
++	struct sdhci_host *host;
++	struct mmc_host *mmc;
++	struct device *dev;
++	int irq, ret;
++
++	if (!of_machine_is_compatible("samsung,s5l8930"))
++		return -ENODEV;
++
++	t4 = kzalloc(sizeof(*t4), GFP_KERNEL);
++	if (!t4)
++		return -ENOMEM;
++	INIT_DELAYED_WORK(&t4->rearm, t4_rearm_work);
++	timer_setup(&t4->storm_timer, t4_storm_check, 0);
++
++	t4->pdev = platform_device_register_simple("sdhci-t4", -1, NULL, 0);
++	if (IS_ERR(t4->pdev)) {
++		ret = PTR_ERR(t4->pdev);
++		goto err_free;
++	}
++	dev = &t4->pdev->dev;
++
++	t4->reset_pin = ioremap(T4_PA_WLAN_RESET, 4);
++	if (!t4->reset_pin) {
++		ret = -ENOMEM;
++		goto err_pdev;
++	}
++
++	irq = t4_map_irq();
++	if (irq < 0) {
++		dev_err(dev, "cannot map VIC1 line %d: %d\n", T4_SDIO_VIC1_LINE, irq);
++		ret = irq;
++		goto err_pin;
++	}
++
++	/* iDroid order: PMU gpio defaults, 20 ms, clock on, reset pulse */
++	t4_wlan_reset(true);
++	if (pmu) {
++		t4_pmu_apply_gpio_defaults(dev);
++		msleep(20);
++	}
++	ret = t4_sdio_gate_on();
++	if (ret)
++		goto err_pin;
++	t4_wlan_reset(true);
++	mdelay(12);
++	t4_wlan_reset(false);
++	msleep(150);
++
++	host = sdhci_alloc_host(dev, 0);
++	if (IS_ERR(host)) {
++		ret = PTR_ERR(host);
++		goto err_hold;
++	}
++	t4->host = host;
++	host->hw_name = "t4-sdio";
++	host->ops = &t4_sdhci_ops;
++	host->irq = irq;
++	host->ioaddr = ioremap(T4_PA_SDIO, T4_SDIO_SIZE);
++	if (!host->ioaddr) {
++		ret = -ENOMEM;
++		goto err_host;
++	}
++	host->quirks = SDHCI_QUIRK_BROKEN_DMA | SDHCI_QUIRK_BROKEN_ADMA |
++		       SDHCI_QUIRK_BROKEN_CARD_DETECTION | SDHCI_QUIRK_BROKEN_TIMEOUT_VAL;
++	if (!multiblock)
++		host->quirks |= SDHCI_QUIRK_NO_MULTIBLOCK;
++	host->quirks2 = SDHCI_QUIRK2_NO_1_8_V;
++
++	dev_info(dev, "caps 0x%08x ver 0x%04x prnsts 0x%08x irq %d\n",
++		 readl(host->ioaddr + SDHCI_CAPABILITIES),
++		 readw(host->ioaddr + SDHCI_HOST_VERSION),
++		 readl(host->ioaddr + SDHCI_PRESENT_STATE), irq);
++
++	mmc = host->mmc;
++	mmc->caps |= MMC_CAP_NONREMOVABLE | MMC_CAP_4_BIT_DATA;
++	mmc->pm_caps |= MMC_PM_KEEP_POWER;
++
++	ret = sdhci_setup_host(host);
++	if (ret)
++		goto err_unmap;
++
++	/* iDroid ran the card in default speed (hs=0) at 25 MHz */
++	mmc->caps &= ~(MMC_CAP_SD_HIGHSPEED | MMC_CAP_MMC_HIGHSPEED | MMC_CAP_UHS);
++	mmc->caps |= MMC_CAP_NONREMOVABLE;
++	if (poll) {
++		mmc->caps &= ~MMC_CAP_SDIO_IRQ;
++	} else {
++		mmc->caps2 |= MMC_CAP2_SDIO_IRQ_NOTHREAD;
++		t4->orig_ack = host->mmc_host_ops.ack_sdio_irq;
++		host->mmc_host_ops.ack_sdio_irq = t4_ack_sdio_irq;
++	}
++	host->mmc_host_ops.init_card = t4_init_card;
++
++	ret = __sdhci_add_host(host);
++	if (ret)
++		goto err_cleanup;
++	t4->added = true;
++	mod_timer(&t4->storm_timer, jiffies + HZ);
++	dev_info(dev, "%s, max %u Hz, %s\n", poll ? "polled SDIO IRQ" : "SDIO IRQ + brake",
++		 max_hz, multiblock ? "multi-block" : "single-block CMD53");
++	return 0;
++
++err_cleanup:
++	sdhci_cleanup_host(host);
++err_unmap:
++	iounmap(host->ioaddr);
++err_host:
++	t4->host = NULL;	/* devm: freed with the platform device */
++err_hold:
++	t4_wlan_reset(true);
++err_pin:
++	iounmap(t4->reset_pin);
++err_pdev:
++	platform_device_unregister(t4->pdev);
++err_free:
++	kfree(t4);
++	t4 = NULL;
++	return ret;
++}
++module_init(t4_sdio_init);
++
++static void __exit t4_sdio_exit(void)
++{
++	timer_delete_sync(&t4->storm_timer);
++	t4->parked = true;
++	cancel_delayed_work_sync(&t4->rearm);
++	if (t4->added)
++		sdhci_remove_host(t4->host, 0);
++	t4_wlan_reset(true);
++	iounmap(t4->host->ioaddr);	/* host itself is devm (platform device) */
++	iounmap(t4->reset_pin);
++	platform_device_unregister(t4->pdev);
++	kfree(t4);
++	t4 = NULL;
++}
++module_exit(t4_sdio_exit);
++
++MODULE_DESCRIPTION("iPhone 4 (A4) Wi-Fi SDIO host (SDHCI 3.0 + BCM4329 power/reset)");
++MODULE_LICENSE("GPL");

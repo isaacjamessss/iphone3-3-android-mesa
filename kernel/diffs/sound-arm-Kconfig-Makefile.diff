@@ -1,0 +1,25 @@
+--- Kconfig.pre-audio	2026-11-23 01:44:24.000000000 -0600
++++ Kconfig	2026-12-14 12:24:17.262115715 -0600
+@@ -18,4 +18,13 @@
+ 	select SND_PCM
+ 	select SND_AC97_CODEC
+ 
++config SND_T4AUDIO
++	tristate "iPhone 4 (Apple A4 / S5L8930) I2S0 playback (hrtimer PIO)"
++	depends on ARM && OF && HIGH_RES_TIMERS
++	select SND_PCM
++	help
++	  /dev/t4audio + ALSA card "t4audio" for the iPhone 4 CS42L61 codec on
++	  A4 I2S0. Codec/clock setup is done from userspace (t4-beep).
++	  Module name: snd-t4audio.
++
+ endif	# SND_ARM
+--- Makefile.pre-audio	2026-11-23 01:44:24.000000000 -0600
++++ Makefile	2026-12-14 12:24:17.262115715 -0600
+@@ -5,3 +5,6 @@
+ 
+ obj-$(CONFIG_SND_ARMAACI)	+= snd-aaci.o
+ snd-aaci-y			:= aaci.o
++
++obj-$(CONFIG_SND_T4AUDIO)	+= snd-t4audio.o
++snd-t4audio-y			:= t4audio.o

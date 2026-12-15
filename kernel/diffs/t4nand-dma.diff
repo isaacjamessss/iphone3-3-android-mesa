@@ -1,0 +1,1347 @@
+--- a/drivers/block/t4nand/h2fmi.c
++++ b/drivers/block/t4nand/h2fmi.c
+@@ -32,6 +32,134 @@
+ 
+ #define H2FMI_MAX_CHIPS			8
+ 
++/*
++ * 2026-12-14: page reads without burning the CPU.  Data and metadata already
++ * move by CDMA (data FIFO +0x14 and meta FIFO +0x18, one channel each); what
++ * cost the CPU was the read state machine, re-run in a tight loop through
++ * tR, the page transfer and the ECC pass (~1 ms per 8 KiB page, ~100 % of
++ * the core while reading).  read_wait:
++ *   0  legacy: tight loop (identical to before)
++ *   1  spin read_spin_us after the last progress, then usleep_range(read_sleep_us, 2x)
++ *   2  as 1, and while the page transfer runs sleep on the data channel's
++ *      CDMA completion IRQ (the same IRQ cdma_wait() already sleeps on)
++ * Modes 1/2 also give up after 2 s (-ETIMEDOUT) instead of hanging.  They
++ * only change WHEN the status registers are looked at, never what is written.
++ */
++static int read_wait;
++module_param(read_wait, int, 0644);
++MODULE_PARM_DESC(read_wait, "page read wait: 0 busy loop (legacy), 1 spin+sleep, 2 spin+sleep+DMA IRQ");
++static uint read_spin_us = 10;
++module_param(read_spin_us, uint, 0644);
++MODULE_PARM_DESC(read_spin_us, "read_wait>=1: spin this long after progress before sleeping");
++static uint read_sleep_us = 20;
++module_param(read_sleep_us, uint, 0644);
++MODULE_PARM_DESC(read_sleep_us, "read_wait>=1: sleep step (usleep_range(x, 2x))");
++
++static struct {
++	unsigned long reads, polls, sleeps, dma_irq, dma_irq_to, timeouts;
++	u64 ns;			/* time inside h2fmi_read_pages */
++	u32 max_us;
++} h2st;
++
++/*
++ * 2026-12-14 (writes): per-phase time of every program / erase, for finding
++ * where ~11.7 ms per 8 KiB page goes when tPROG is 1-2 ms.
++ *   w_lock   waiting for the bus (incl. finishing an async program on it)
++ *   w_setup  reset + WP off + format + CE + address + SEQIN
++ *   w_xfer   data DMA + "page in the page register" (CSTS bit 1) + cdma_wait
++ *   w_cmd    PAGEPROG issue (NREQ 2)
++ *   w_prog   status polling until ready = tPROG as we see it (+ sleep overshoot)
++ *   w_tail   cdma_cancel x2, unmap, WP on, bus off
++ * polls = status reads, sleep_* = usleep_range() calibration (load time).
++ */
++struct h2acc { unsigned long n; u64 ns; u32 max_us; };
++static struct {
++	struct h2acc lock, setup, xfer, cmd, prog, tail, erase, erase_prog, cancel;
++	unsigned long prog_polls, async_started, async_finished, async_fail, finish_on_entry;
++	u32 sleep50_avg, sleep50_max, sleep1000_avg;
++} h2w;
++
++static void h2acc_add(struct h2acc *a, ktime_t t0)
++{
++	u64 ns = ktime_to_ns(ktime_sub(ktime_get(), t0));
++
++	a->n++;
++	a->ns += ns;
++	if(div_u64(ns, 1000) > a->max_us)
++		a->max_us = div_u64(ns, 1000);
++}
++
++static u32 h2acc_avg(const struct h2acc *a)
++{
++	return a->n ? (u32)div64_u64(a->ns, (u64)a->n * 1000) : 0;
++}
++
++/* status polling after PAGEPROG / ERASE: optional first sleep, then the step */
++static uint status_sleep_us = 50;
++module_param(status_sleep_us, uint, 0644);
++MODULE_PARM_DESC(status_sleep_us, "program/erase status poll step (usleep_range(x, 2x)), was 50; 0 = poll + cond_resched (only if sleeps cost a jiffy)");
++static uint prog_presleep_us;
++module_param(prog_presleep_us, uint, 0644);
++MODULE_PARM_DESC(prog_presleep_us, "sleep this long once before polling program status (0 = poll at once)");
++static uint write_dma_irq;
++module_param(write_dma_irq, uint, 0644);
++MODULE_PARM_DESC(write_dma_irq, "1: wait for the write data DMA on its CDMA IRQ before polling CSTS (else spin 20 us + sleep)");
++
++int t4_h2fmi_stats(char *buf, int len)
++{
++	int n = scnprintf(buf, len, "h2fmi: read_wait %d reads %lu avg_us %llu max_us %u spins %lu sleeps %lu "
++			"dma_irq_waits %lu dma_irq_timeouts %lu read_timeouts %lu\n", read_wait,
++			h2st.reads, h2st.reads ? div64_u64(h2st.ns, h2st.reads * 1000) : 0, h2st.max_us,
++			h2st.polls, h2st.sleeps, h2st.dma_irq, h2st.dma_irq_to, h2st.timeouts);
++#define A(x) h2w.x.n, h2acc_avg(&h2w.x), h2w.x.max_us
++	n += scnprintf(buf + n, len - n,
++		"h2fmi-w: progs %lu avg_us lock %u setup %u xfer %u cmd %u prog %u (max %u) tail %u; "
++		"status_polls/prog %lu; cancel n %lu avg %u max %u; erase n %lu avg %u max %u (status %u)\n"
++		"h2fmi-w: async started %lu finished %lu failed %lu finished_on_entry %lu; "
++		"usleep_range(50,100) took avg %u max %u us, usleep_range(1000,1100) %u us\n",
++		h2w.prog.n, h2acc_avg(&h2w.lock), h2acc_avg(&h2w.setup), h2acc_avg(&h2w.xfer),
++		h2acc_avg(&h2w.cmd), h2acc_avg(&h2w.prog), h2w.prog.max_us, h2acc_avg(&h2w.tail),
++		h2w.prog.n + h2w.erase.n ? h2w.prog_polls / (h2w.prog.n + h2w.erase.n) : 0,
++		A(cancel), A(erase), h2acc_avg(&h2w.erase_prog),
++		h2w.async_started, h2w.async_finished, h2w.async_fail, h2w.finish_on_entry,
++		h2w.sleep50_avg, h2w.sleep50_max, h2w.sleep1000_avg);
++#undef A
++	return n;
++}
++
++/* load time: what a short sleep really costs here (HZ=100: 10 ms if hrtimers are not high-res) */
++static void h2fmi_calibrate_sleep(void)
++{
++	static int done;
++	u64 sum = 0;
++	int i;
++
++	if(done)
++		return;
++	done = 1;
++	for(i = 0; i < 8; i++)
++	{
++		ktime_t t = ktime_get();
++		u32 us;
++
++		usleep_range(50, 100);
++		us = ktime_us_delta(ktime_get(), t);
++		sum += us;
++		if(us > h2w.sleep50_max)
++			h2w.sleep50_max = us;
++	}
++	h2w.sleep50_avg = div_u64(sum, 8);
++	{
++		ktime_t t = ktime_get();
++
++		usleep_range(1000, 1100);
++		h2w.sleep1000_avg = ktime_us_delta(ktime_get(), t);
++	}
++	pr_info("t4nand: usleep_range(50,100) takes avg %u max %u us, usleep_range(1000,1100) %u us%s\n",
++		h2w.sleep50_avg, h2w.sleep50_max, h2w.sleep1000_avg,
++		h2w.sleep50_avg > 2000 ? "  <-- NOT high-res: every sleep costs a jiffy" : "");
++}
++
+ static struct h2fmi_chip_info h2fmi_chip_info[] = {
+     /* A4 */
+ 	// Micron
+@@ -233,6 +361,15 @@
+ 	u32 ecc_fmt;
+ 	uint8_t ecc_bits;
+ 	uint8_t ecc_tag;
++
++	/* 2026-12-14: a program left in tPROG by h2fmi_write_one(async): WP still
++	 * off, CE still selected.  Finished (status read, WP on) under the lock by
++	 * the next operation on this bus or by h2fmi_nand_drain(). */
++	unsigned pending: 1;
++	unsigned nand_async: 1;	/* h2fmi_nand_write_async() -> h2fmi_write_one(async) */
++	u16 pend_chip;
++	u32 pend_page;
++	int async_err;		/* first failure of a finished async program, until drained */
+ };
+ 
+ static struct h2fmi_chip_info *h2fmi_find_chip_info(uint8_t _id[8])
+@@ -984,6 +1121,72 @@
+ 	return fns[_state->read_state](_state);
+ }
+ 
++/*
++ * read_wait >= 1: run the read state machine, but when a pass makes no
++ * progress (the controller is still in tR, moving the page, or in ECC) spin
++ * only briefly, then sleep.  The state functions have no side effects on a
++ * pass without progress (they only read CSTS / UNK8), so calling them later
++ * is the same as calling them often.  1 = gave up after 2 s.
++ */
++static int h2fmi_read_poll(struct h2fmi_state *_state)
++{
++	unsigned long deadline = jiffies + msecs_to_jiffies(2000);
++	ktime_t since = ktime_get();
++	int dma_waited = 0;
++
++	while(_state->read_state != H2FMI_READ_COMPLETE)
++	{
++		enum h2fmi_read_state st = _state->read_state;
++		size_t curr = _state->transaction.curr;
++
++		h2fmi_read_state_machine(_state);
++		if(_state->read_state != st || _state->transaction.curr != curr)
++		{
++			since = ktime_get();
++			continue;
++		}
++
++		if(time_after(jiffies, deadline))
++		{
++			dev_err(&_state->dev->dev, "read chip %u page %u: stuck in state %d (CSTS %#x UNK8 %#x NSTS %#x)\n",
++				_state->transaction.chips[min(curr, _state->transaction.count - 1)],
++				_state->transaction.pages[min(curr, _state->transaction.count - 1)], st,
++				readl(_state->base_regs + H2FMI_CSTS), readl(_state->base_regs + H2FMI_UNK8),
++				readl(_state->flash_regs + H2FMI_NSTS));
++			h2st.timeouts++;
++			writel(0, _state->flash_regs + H2FMI_NREQ);
++			_state->read_state = H2FMI_READ_COMPLETE;
++			h2fmi_read_complete(_state);
++			return 1;
++		}
++
++		/* the last page is moving: its data channel's IRQ marks the end */
++		if(read_wait >= 2 && st == H2FMI_READ_3 && !dma_waited && _state->transaction.busy
++				&& _state->transaction.sg_num_data
++				&& _state->transaction.curr + 1 == _state->transaction.count)
++		{
++			dma_waited = 1;
++			if(cdma_wait_peek(_state->pdata->dma0, msecs_to_jiffies(100)))
++				h2st.dma_irq_to++;
++			else
++				h2st.dma_irq++;
++			continue;
++		}
++
++		if(ktime_us_delta(ktime_get(), since) < read_spin_us)
++		{
++			h2st.polls++;
++			cpu_relax();
++			continue;
++		}
++		h2st.sleeps++;
++		usleep_range(read_sleep_us, 2 * read_sleep_us);
++	}
++	return 0;
++}
++
++static int h2fmi_finish_locked(struct h2fmi_state *_state);
++
+ // TODO: convert to scatterlist
+ static int h2fmi_read_pages(struct h2fmi_state *_state, int _count,
+ 		u16 *_ces, u32 *_pages,
+@@ -991,7 +1194,8 @@
+ 		struct scatterlist *_sg_oob, size_t _sg_num_oob,
+ 		u8 *_eccres, u8 *_eccbuf)
+ {
+-	int i, j;
++	int i, j, stuck = 0;
++	ktime_t t0;
+ 
+ 	if(_state->state != H2FMI_IDLE)
+ 		return -EBUSY;
+@@ -1012,14 +1216,23 @@
+ 	_state->transaction.eccbuf = _eccbuf;
+ 
+ 	mutex_lock(&_state->lock);
++	t0 = ktime_get();
++	if(_state->pending)
++	{
++		h2w.finish_on_entry++;
++		h2fmi_finish_locked(_state);	/* a failure stays in async_err for the drain */
++	}
+ 	_state->state = H2FMI_READ;
+ 	_state->read_state = H2FMI_READ_BEGIN;
+ 
+ 	h2fmi_reset(_state);
+ 	h2fmi_clear_ecc_buf(_state);
+ 
+-	while(_state->read_state != H2FMI_READ_COMPLETE)
+-		h2fmi_read_state_machine(_state);
++	if(!read_wait)
++		while(_state->read_state != H2FMI_READ_COMPLETE)
++			h2fmi_read_state_machine(_state);
++	else
++		stuck = h2fmi_read_poll(_state);
+ 
+ 	if(_state->transaction.busy)
+ 	{
+@@ -1032,12 +1245,22 @@
+ 		else
+ 			_state->transaction.result = 0;
+ 	}
++	if(stuck)
++		_state->transaction.result = -ETIMEDOUT;
+ 
+ 	cdma_cancel(_state->pdata->dma0);
+ 	cdma_cancel(_state->pdata->dma1);
+ 	h2fmi_dma_unmap(_state);
+ 
+ 	_state->state = H2FMI_IDLE;
++	{
++		u64 ns = ktime_to_ns(ktime_sub(ktime_get(), t0));
++
++		h2st.reads++;
++		h2st.ns += ns;
++		if(div_u64(ns, 1000) > h2st.max_us)
++			h2st.max_us = div_u64(ns, 1000);
++	}
+ 	mutex_unlock(&_state->lock);
+ 	h2fmi_clear_interrupt(_state);
+ 
+@@ -1409,16 +1632,34 @@
+ 		return ret;
+ 	writel(0x20, _state->flash_regs + H2FMI_UNK440);
+ 	writel(0x100, _state->base_regs + H2FMI_CREQ);
+-	for(i = 0; i < 2000; i++)		/* <= ~100-200 ms (prog 1-2 ms, erase ~2-10 ms): sleep, don't spin */
+ 	{
+-		if(readl(_state->base_regs + H2FMI_CSTS) & 0x100)
+-			break;
+-		usleep_range(50, 100);
++		/* <= 200 ms whatever the steps (prog 1-2 ms, erase ~2-10 ms): sleep, don't spin */
++		unsigned long end = jiffies + msecs_to_jiffies(200) + 1;
++		uint step = min_t(uint, status_sleep_us, 5000);	/* 0: poll, yielding only (no timer) */
++
++		for(i = 0; ; i++)
++		{
++			h2w.prog_polls++;
++			if(readl(_state->base_regs + H2FMI_CSTS) & 0x100)
++				break;
++			if(time_after(jiffies, end))	/* checked after a fresh CSTS read */
++			{
++				i = -1;
++				break;
++			}
++			if(step)
++				usleep_range(step, 2 * step);
++			else
++			{
++				cpu_relax();
++				cond_resched();
++			}
++		}
+ 	}
+ 	st = readl(_state->flash_regs + H2FMI_STATUS) & 0xff;
+ 	writel(0, _state->flash_regs + H2FMI_NREQ);
+ 	h2fmi_clear_interrupt(_state);
+-	if(i == 2000)
++	if(i < 0)
+ 		return -ETIMEDOUT;
+ 	return st;
+ }
+@@ -1443,14 +1684,62 @@
+ 	return 0;
+ }
+ 
++/* lock held.  Finish a program left in tPROG: status, WP back on, bus off. */
++static int h2fmi_finish_locked(struct h2fmi_state *_state)
++{
++	ktime_t t0;
++	int st, ret;
++
++	if(!_state->pending)
++		return 0;
++	t0 = ktime_get();
++	_state->pending = 0;
++	h2fmi_enable_chip(_state, _state->pend_chip);	/* still selected; harmless */
++	st = h2fmi_sync_status(_state);
++	ret = h2fmi_status_result(_state, st, "write", _state->pend_chip, _state->pend_page);
++	h2fmi_reset_timing(_state);		/* write protect back on */
++	h2fmi_disable_bus(_state);
++	h2fmi_clear_interrupt(_state);
++	h2acc_add(&h2w.prog, t0);
++	h2w.async_finished++;
++	if(ret)
++	{
++		h2w.async_fail++;
++		if(!_state->async_err)
++			_state->async_err = ret;
++	}
++	return ret;
++}
++
++/*
++ * One page program.  _async: return as soon as the chip has the page and
++ * PAGEPROG is issued (data DMA done, buffers free); the status is read later
++ * (h2fmi_finish_locked).  Any earlier async program on this bus is finished
++ * first; if it failed, nothing is written and its error is returned.
++ */
+ static int h2fmi_write_one(struct h2fmi_state *_state, u16 _chip, u32 _page,
+-		struct scatterlist *_sg_data, struct scatterlist *_sg_oob)
++		struct scatterlist *_sg_data, struct scatterlist *_sg_oob, int _async)
+ {
+ 	int ret, st;
++	ktime_t t0, t1;
+ 
+ 	if(_state->state != H2FMI_IDLE)
+ 		return -EBUSY;
+ 
++	t0 = ktime_get();
++	mutex_lock(&_state->lock);
++	if(_state->pending)
++		h2w.finish_on_entry++;
++	ret = h2fmi_finish_locked(_state);
++	if(!ret && _state->async_err)
++		ret = _state->async_err;
++	h2acc_add(&h2w.lock, t0);
++	if(ret)
++	{
++		mutex_unlock(&_state->lock);
++		return ret;
++	}
++
+ 	memset(&_state->transaction, 0, sizeof(_state->transaction));
+ 	_state->transaction.count = 1;
+ 	_state->transaction.chips = &_chip;
+@@ -1460,8 +1749,8 @@
+ 	_state->transaction.sg_oob = _sg_oob;
+ 	_state->transaction.sg_num_oob = 1;
+ 
+-	mutex_lock(&_state->lock);
+ 	_state->state = H2FMI_WRITE;
++	t0 = ktime_get();
+ 
+ 	h2fmi_reset(_state);
+ 	h2fmi_set_timing_mode(_state, 1);	/* write protect off */
+@@ -1478,6 +1767,10 @@
+ 		goto out;
+ 	_state->transaction.busy = 1;
+ 	writel(NAND_CMD_PAGEPROG << 8, _state->flash_regs + H2FMI_NCMD);
++	h2acc_add(&h2w.setup, t0);
++	t0 = ktime_get();
++	if(write_dma_irq)		/* sleep on the data channel's IRQ, then the CSTS poll is short */
++		cdma_wait_peek(_state->pdata->dma0, msecs_to_jiffies(100));
+ 	ret = h2fmi_wait(_state, _state->base_regs + H2FMI_CSTS, 2, 2);
+ 	if(ret)
+ 	{
+@@ -1489,34 +1782,73 @@
+ 		ret = -ETIMEDOUT;
+ 		goto out;
+ 	}
++	h2acc_add(&h2w.xfer, t0);
++	t0 = ktime_get();
+ 	writel(0, _state->base_regs + H2FMI_CREQ);
+ 	ret = h2fmi_wait_req(_state, 2);	/* PAGEPROG */
+ 	h2fmi_wait_req_clear(_state);
++	h2acc_add(&h2w.cmd, t0);
+ 	if(ret)
+ 		goto out;
++	if(_async)
++	{
++		/* the chip programs on its own now: WP stays off, CE stays selected */
++		t1 = ktime_get();
++		cdma_cancel(_state->pdata->dma0);
++		cdma_cancel(_state->pdata->dma1);
++		h2acc_add(&h2w.cancel, t1);
++		h2fmi_dma_unmap(_state);
++		_state->pending = 1;
++		_state->pend_chip = _chip;
++		_state->pend_page = _page;
++		h2w.async_started++;
++		_state->state = H2FMI_IDLE;
++		mutex_unlock(&_state->lock);
++		return 0;
++	}
++	t0 = ktime_get();
++	if(prog_presleep_us)
++		usleep_range(prog_presleep_us, prog_presleep_us + prog_presleep_us / 8 + 1);
+ 	st = h2fmi_sync_status(_state);
++	h2acc_add(&h2w.prog, t0);
+ 	ret = h2fmi_status_result(_state, st, "write", _chip, _page);
+ out:
++	t0 = ktime_get();
++	t1 = ktime_get();
+ 	cdma_cancel(_state->pdata->dma0);
+ 	cdma_cancel(_state->pdata->dma1);
++	h2acc_add(&h2w.cancel, t1);
+ 	h2fmi_dma_unmap(_state);
+ 	h2fmi_reset_timing(_state);		/* write protect back on */
+ 	h2fmi_disable_bus(_state);
+ 	_state->state = H2FMI_IDLE;
+ 	mutex_unlock(&_state->lock);
+ 	h2fmi_clear_interrupt(_state);
++	h2acc_add(&h2w.tail, t0);
+ 	return ret;
+ }
+ 
+ static int h2fmi_erase_one(struct h2fmi_state *_state, u16 _chip, u32 _row)
+ {
+ 	int ret, st;
++	ktime_t t0, t1;
+ 
+ 	if(_state->state != H2FMI_IDLE)
+ 		return -EBUSY;
+ 
+-	memset(&_state->transaction, 0, sizeof(_state->transaction));
++	t0 = ktime_get();
+ 	mutex_lock(&_state->lock);
++	if(_state->pending)
++		h2w.finish_on_entry++;
++	ret = h2fmi_finish_locked(_state);
++	if(!ret && _state->async_err)
++		ret = _state->async_err;
++	if(ret)
++	{
++		mutex_unlock(&_state->lock);
++		return ret;
++	}
++	memset(&_state->transaction, 0, sizeof(_state->transaction));
+ 	_state->state = H2FMI_ERASE;
+ 
+ 	h2fmi_reset(_state);
+@@ -1526,7 +1858,9 @@
+ 	ret = h2fmi_send_cmd(_state, NAND_CMD_ERASE1 | (NAND_CMD_ERASE2 << 8), 0xb);
+ 	if(!ret)
+ 	{
++		t1 = ktime_get();
+ 		st = h2fmi_sync_status(_state);
++		h2acc_add(&h2w.erase_prog, t1);
+ 		ret = h2fmi_status_result(_state, st, "erase", _chip, _row);
+ 	}
+ 
+@@ -1535,6 +1869,7 @@
+ 	_state->state = H2FMI_IDLE;
+ 	mutex_unlock(&_state->lock);
+ 	h2fmi_clear_interrupt(_state);
++	h2acc_add(&h2w.erase, t0);
+ 	return ret;
+ }
+ 
+@@ -1784,11 +2119,39 @@
+ 		for(j = 0; j < 3; j++)
+ 			oob[j] ^= h2fmi_hash_table[(j + _pages[0]) % ARRAY_SIZE(h2fmi_hash_table)];
+ 	sg_init_one(&sg_oob, oob, state->geo.oob_alloc_size);
+-	ret = h2fmi_write_one(state, _chips[0], _pages[0], _sg_data, &sg_oob);
++	ret = h2fmi_write_one(state, _chips[0], _pages[0], _sg_data, &sg_oob, state->nand_async);
+ 	kfree(oob);
+ 	return ret;
+ }
+ 
++static int h2fmi_nand_write_async(struct apple_nand *_nd, size_t _count,
++		u16 *_chips, page_t *_pages,
++		struct scatterlist *_sg_data, size_t _sg_num_data,
++		struct scatterlist *_sg_oob, size_t _sg_num_oob)
++{
++	struct h2fmi_state *state = container_of(_nd, struct h2fmi_state, nand);
++	int ret;
++
++	state->nand_async = 1;
++	ret = h2fmi_nand_write(_nd, _count, _chips, _pages, _sg_data, _sg_num_data, _sg_oob, _sg_num_oob);
++	state->nand_async = 0;
++	return ret;
++}
++
++/* finish this bus's async program, if any; returns (and clears) the first failure */
++static int h2fmi_nand_drain(struct apple_nand *_nd)
++{
++	struct h2fmi_state *state = container_of(_nd, struct h2fmi_state, nand);
++	int ret;
++
++	mutex_lock(&state->lock);
++	h2fmi_finish_locked(state);
++	ret = state->async_err;
++	state->async_err = 0;
++	mutex_unlock(&state->lock);
++	return ret;
++}
++
+ static int h2fmi_nand_erase(struct apple_nand *_nd, size_t _count,
+ 		u16 *_chips, page_t *_blocks)
+ {
+@@ -2118,6 +2481,8 @@
+ 	state->nand.aes = h2fmi_nand_aes;
+ 	state->nand.read = h2fmi_nand_read;
+ 	state->nand.write = h2fmi_nand_write;
++	state->nand.write_async = h2fmi_nand_write_async;
++	state->nand.drain = h2fmi_nand_drain;
+ 	state->nand.erase = h2fmi_nand_erase;
+ 	state->nand.get = h2fmi_nand_get;
+ 	state->nand.set = h2fmi_nand_set;
+@@ -2130,5 +2495,6 @@
+ 	state->gate = gate;
+ 	state->gate_bch = gate_bch;
+ 	h2fmi_init(state);
++	h2fmi_calibrate_sleep();
+ 	return h2fmi_detect_nand(state);
+ }
+--- a/drivers/block/t4nand/cdma.c
++++ b/drivers/block/t4nand/cdma.c
+@@ -464,6 +464,23 @@
+ 	return 0;
+ }
+ 
++/* t4nand 2026-12-14: sleep on the channel's completion IRQ without consuming it
++ * (h2fmi's read poller uses it as a wake-up; h2fmi_read_pages still calls
++ * cdma_wait() afterwards).  0, or -ETIMEDOUT (nothing changed). */
++int cdma_wait_peek(u32 _channel, unsigned long _timeout)
++{
++	struct cdma_channel_state *cstate;
++
++	wait_for_completion(&cdma_completion);
++	if(_channel >= cdma_state->num_channels)
++		return -ENOENT;
++	cstate = &cdma_state->channels[_channel];
++	if(!wait_for_completion_timeout(&cstate->completion, _timeout))
++		return -ETIMEDOUT;
++	complete(&cstate->completion);	/* give it back to cdma_wait() */
++	return 0;
++}
++
+ /* t4-audio: like cdma_wait but gives up after _timeout jiffies (returns -ETIMEDOUT, caller cancels). */
+ int cdma_wait_timeout(u32 _channel, unsigned long _timeout)
+ {
+--- a/drivers/block/t4nand/cdma.h
++++ b/drivers/block/t4nand/cdma.h
+@@ -42,6 +42,8 @@
+ int cdma_cancel(u32 _channel);
+ 
+ int cdma_wait(u32 _channel);
++/* 2026-12-14: sleep until the channel's completion IRQ, but leave it done for cdma_wait() */
++int cdma_wait_peek(u32 _channel, unsigned long _timeout);
+ 
+ int cdma_aes(u32 _channel, struct cdma_aes *_aes);
+ 
+--- a/drivers/block/t4nand/api.c
++++ b/drivers/block/t4nand/api.c
+@@ -210,11 +210,40 @@
+ 								   _page, _buffer, _amt);
+ }
+ 
++static int __apple_vfl_read_nand_pages(struct apple_vfl *_vfl,
++		size_t _count, u16 *_ces, page_t *_pages,
++		struct scatterlist *_sg_data, size_t _sg_num_data,
++		struct scatterlist *_sg_oob, size_t _sg_num_oob,
++		struct cdma_aes *_aes_override);
++
+ int apple_vfl_read_nand_pages(struct apple_vfl *_vfl,
+ 		size_t _count, u16 *_ces, page_t *_pages,
+ 		struct scatterlist *_sg_data, size_t _sg_num_data,
+ 		struct scatterlist *_sg_oob, size_t _sg_num_oob)
+ {
++	return __apple_vfl_read_nand_pages(_vfl, _count, _ces, _pages, _sg_data, _sg_num_data,
++					   _sg_oob, _sg_num_oob, NULL);
++}
++
++/* 2026-12-14: one page, CDMA AES with the caller's key/IV instead of the default
++ * (t4ftl: user pages = key 1, IV from the logical page).  Reads only. */
++int apple_vfl_read_nand_page_aes(struct apple_vfl *_vfl, u16 _ce, page_t _page,
++		uint8_t *_data, uint8_t *_oob, struct cdma_aes *_aes)
++{
++	struct scatterlist sg_buf, sg_oob;
++
++	sg_init_one(&sg_buf, _data, _vfl->get(_vfl, NAND_PAGE_SIZE));
++	sg_init_one(&sg_oob, _oob, _vfl->get(_vfl, NAND_OOB_ALLOC));
++	return __apple_vfl_read_nand_pages(_vfl, 1, &_ce, &_page, &sg_buf, _data ? 1 : 0,
++					   &sg_oob, _oob ? 1 : 0, _aes);
++}
++
++static int __apple_vfl_read_nand_pages(struct apple_vfl *_vfl,
++		size_t _count, u16 *_ces, page_t *_pages,
++		struct scatterlist *_sg_data, size_t _sg_num_data,
++		struct scatterlist *_sg_oob, size_t _sg_num_oob,
++		struct cdma_aes *_aes_override)
++{
+ 	// Check whether this is all on one bus, if so, just pass-through
+ 
+ 	int ret, ok = 1, ce, bus, i;
+@@ -256,7 +285,12 @@
+ 			int doAes = (apple_flash_aes && nand->default_aes)
+ 				? nand->default_aes(nand, &aes, 1) : -1;
+ 
+-			if(doAes >= 0)
++			if(_aes_override)
++			{
++				nand->aes(nand, _aes_override);
++				doAes = 0;
++			}
++			else if(doAes >= 0)
+ 				nand->aes(nand, &aes);
+ 			ret = nand->read(nand, _count, chips, _pages,
+ 							 _sg_data, _sg_num_data,
+@@ -405,6 +439,45 @@
+ }
+ //EXPORT(apple_vfl_write_nand_page);
+ 
++/* 2026-12-14: one page program that may still be running on return (t4ftl
++ * write_async; only for pages whose loss on a power cut is harmless, see t4ftl.c).
++ * No AES here: t4ftl encrypts (apple_flash_aes = 0 once attached). */
++int apple_vfl_write_nand_page_async(struct apple_vfl *_vfl, u16 _ce,
++        page_t _page, const uint8_t *_data, const uint8_t *_oob)
++{
++	struct apple_nand *nand;
++	struct scatterlist sg_buf, sg_oob;
++	u16 chip;
++
++	if(!apple_flash_allow_write || apple_flash_aes)
++		return -EPERM;
++	nand = _vfl->devices[_vfl->chips[_ce].bus];
++	chip = _vfl->chips[_ce].chip;
++	if(!nand->write_async)
++		return -EPERM;
++	sg_init_one(&sg_buf, _data, _vfl->get(_vfl, NAND_PAGE_SIZE));
++	sg_init_one(&sg_oob, _oob, _vfl->get(_vfl, NAND_OOB_ALLOC));
++	return nand->write_async(nand, 1, &chip, &_page, &sg_buf, 1, &sg_oob, 1);
++}
++
++/* finish every bus's async program; the first failure since the last drain */
++int apple_vfl_drain(struct apple_vfl *_vfl)
++{
++	int i, r, ret = 0;
++
++	for(i = 0; i < _vfl->num_devices; i++)
++	{
++		struct apple_nand *nand = _vfl->devices[i];
++
++		if(!nand || !nand->drain)
++			continue;
++		r = nand->drain(nand);
++		if(r && !ret)
++			ret = r;
++	}
++	return ret;
++}
++
+ /* erase the block starting at row (first page) _row of VFL chip _ce */
+ int apple_vfl_erase_nand_block(struct apple_vfl *_vfl, u16 _ce, page_t _row)
+ {
+--- a/drivers/block/t4nand/apple_flash.h
++++ b/drivers/block/t4nand/apple_flash.h
+@@ -72,6 +72,14 @@
+ 	int (*erase)(struct apple_nand *, size_t _count,
+ 		u16 *_chips, page_t *_pages);
+ 
++	/* 2026-12-14: like write, but the program may still be running on return;
++	 * drain finishes it and returns the first failure since the last drain */
++	int (*write_async)(struct apple_nand *, size_t _count,
++		u16 *_chips, page_t *_pages,
++		struct scatterlist *_sg_data, size_t _sg_num_data,
++		struct scatterlist *_sg_oob, size_t _sg_num_oob);
++	int (*drain)(struct apple_nand *);
++
+ 	int (*get)(struct apple_nand *, int _info);
+ 	int (*set)(struct apple_nand *, int _info, int _val);
+ 
+@@ -149,8 +157,13 @@
+ 		struct scatterlist *_sg_oob, size_t _sg_num_oob);
+ extern int apple_vfl_read_nand_page(struct apple_vfl*, u16 _ce,
+ 		page_t _page, uint8_t *_data, uint8_t *_oob);
++extern int apple_vfl_read_nand_page_aes(struct apple_vfl*, u16 _ce,
++		page_t _page, uint8_t *_data, uint8_t *_oob, struct cdma_aes *_aes);
+ extern int apple_vfl_write_nand_page(struct apple_vfl*, u16 _ce,
+         page_t _page, const uint8_t *_data, const uint8_t *_oob);
++extern int apple_vfl_write_nand_page_async(struct apple_vfl*, u16 _ce,
++        page_t _page, const uint8_t *_data, const uint8_t *_oob);
++extern int apple_vfl_drain(struct apple_vfl*);
+ extern int apple_vfl_erase_nand_block(struct apple_vfl*, u16 _ce,
+ 	    page_t _page);
+ extern int apple_vfl_read_page(struct apple_vfl*, page_t _page,
+--- a/drivers/block/t4nand/t4ftl.c
++++ b/drivers/block/t4nand/t4ftl.c
+@@ -43,6 +43,77 @@
+ 
+ extern bool apple_flash_aes;	/* api.c */
+ 
++/*
++ * 2026-12-14 CPU savers (all default off; A/B on the phone):
++ * hw_aes=1: the page a yaftl_read() wants (a user page: key 1, IV = LFSR(its
++ *   logical page), both known before the read) is decrypted by CDMA AES on
++ *   the DMA path instead of in software (~0.25 ms CPU per 8 KiB page).  If the
++ *   metadata that comes back is not that user page, it is read again and done
++ *   in software.  Reads only: writes always encrypt in software.
++ * hw_aes_verify=1: also read it the old way and compare (counts + logs
++ *   mismatches, always returns the software result).
++ * gc_raw=1: garbage collection moves user pages without decrypting and
++ *   re-encrypting them (key 1 + IV from the logical page: the ciphertext does
++ *   not depend on where the page lies, so decrypt+encrypt is the identity).
++ *   gc_raw=2: verify only: do both, compare, write the software result.
++ */
++static int hw_aes;
++module_param(hw_aes, int, 0644);
++MODULE_PARM_DESC(hw_aes, "decrypt user-page reads with CDMA AES (0 = software)");
++static bool hw_aes_verify;
++module_param(hw_aes_verify, bool, 0644);
++MODULE_PARM_DESC(hw_aes_verify, "hw_aes: also decrypt in software and compare");
++static int gc_raw;
++module_param(gc_raw, int, 0644);
++MODULE_PARM_DESC(gc_raw, "GC copies user pages as ciphertext: 0 off, 1 on, 2 verify only");
++
++/*
++ * 2026-12-14 writes (default off):
++ * write_async=1: user pages (strict type 0x10, incl. GC moves) are programmed
++ *   without waiting for tPROG: the next page goes to the other bus (VSVFL puts
++ *   consecutive virtual pages on alternate CEs = alternate buses) while the
++ *   first one programs.  Everything else (block TOC, index, context pages,
++ *   erases) waits for all programs first ("drain"), and so does the end of
++ *   every write bio (1) or only flushes/FUA (2, write-cache semantics).
++ *   Why a power cut stays safe: see "write_async" in nand/DMA-2026-12-14.md.
++ * lazy_rmw=1: a partial write to a page that is not cached does not read the
++ *   page first; the missing 512-byte sectors are read in only if they are
++ *   still missing when the page has to be written or read.
++ */
++static int write_async;
++module_param(write_async, int, 0644);
++MODULE_PARM_DESC(write_async, "pipelined user-page programs: 0 off, 1 drain per bio, 2 drain on flush/FUA");
++static int lazy_rmw;
++module_param(lazy_rmw, int, 0644);
++MODULE_PARM_DESC(lazy_rmw, "partial writes: read the rest of the 8 KiB page only when still needed");
++
++struct acc { unsigned long n; u64 ns; };
++static struct {
++	struct acc wbio, rbio, flush, rmw, fill, enc, dec, kw, kr, ker, drain, yw, ysync;
++	u64 wbytes, sub_ns;	/* sub_ns: NAND time (kw+kr+ker) seen inside yaftl_write/sync */
++	unsigned long full, part, w_user, w_gc, w_index, w_btoc, w_cxt, w_async, drain_fail;
++} tst;
++static int in_ftl;		/* inside yaftl_write/yaftl_sync: NAND time goes to sub_ns too */
++
++static void acc_add(struct acc *a, ktime_t t0)
++{
++	u64 ns = ktime_to_ns(ktime_sub(ktime_get(), t0));
++
++	a->n++;
++	a->ns += ns;
++}
++static u32 acc_avg(const struct acc *a) { return a->n ? (u32)div64_u64(a->ns, (u64)a->n * 1000) : 0; }
++static void acc_nand(struct acc *a, ktime_t t0)
++{
++	u64 before = a->ns;
++
++	acc_add(a, t0);
++	if (in_ftl)
++		tst.sub_ns += a->ns - before;
++}
++static int async_inflight, wfailed;
++static int in_knand;		/* inside k_write/k_erase (their time already goes to sub_ns) */
++
+ static struct apple_vfl *avfl;
+ static struct aes_key *tfm1, *tfm2;
+ static u8 *dbuf, *obuf;		/* kmalloc: DMA bounce buffers */
+@@ -51,6 +122,16 @@
+ static DEFINE_MUTEX(ftl_lock);
+ static int attached, writes_on;
+ static unsigned long st_reads, st_writes, st_erases, st_err;
++static unsigned long st_hw, st_hw_fallback, st_hw_verified, st_hw_mismatch;
++static unsigned long st_gc_raw, st_gc_raw_verified, st_gc_raw_mismatch;
++static u8 *vbuf;		/* kmalloc: verify copy */
++static void *hint_buf;		/* yaftl_read()'s buffer ... */
++static u32 hint_lpn = ~0u;	/* ... and the logical page it wants */
++static u32 gc_raw_page = ~0u;	/* physical page last read into ftl.gcbuf ... */
++static u32 gc_raw_lpn;		/* ... its logical page ... */
++static int gc_raw_mode;		/* ... and gc_raw at that read: 1 = gcbuf holds the CIPHERTEXT,
++				 * 2 = plaintext, ciphertext in vbuf (the param may change
++				 * between the read and the write: this decides, not gc_raw) */
+ 
+ static const u32 key1[4] = { 0x95AE5DF6, 0x426C900E, 0x58CC54B2, 0xCEEE78FC };
+ static const u32 key2[4] = { 0xAB42A792, 0xBF69C908, 0x12946C00, 0xA579CCD3 };
+@@ -79,11 +160,16 @@
+ 		aes_cbc_decrypt(buf, buf, PAGE_BYTES, v, t);
+ }
+ 
++static bool user_meta(const u8 *meta)
++{
++	return (meta[9] & (0x10 | 0x80 | 0x20 | 0x08 | 0x04)) == 0x10;
++}
++
+ static void crypt_page(u32 page, const u8 *meta, u8 *data, int enc)
+ {
+ 	u8 iv[16];
+ 
+-	if ((meta[9] & (0x10 | 0x80 | 0x20 | 0x08 | 0x04)) == 0x10) {
++	if (user_meta(meta)) {
+ 		nand_iv(le32_to_cpup((const __le32 *)meta), iv);
+ 		cbc(tfm1, iv, data, enc);
+ 	} else {
+@@ -93,10 +179,69 @@
+ }
+ 
+ /* ---- nand_ops for the n72 core ------------------------------------------ */
++/* CDMA IV generator: the same LFSR as nand_iv(), from the logical page */
++static void lpn_gen_iv(void *param, u32 seg, u32 *iv)
++{
++	u32 v = *(u32 *)param;
++	int i;
++
++	for (i = 0; i < 4; i++) {
++		v = (v & 1) ? (v >> 1) ^ 0x80000061 : v >> 1;
++		iv[i] = v;
++	}
++}
++
++/*
++ * The user page hint_lpn, decrypted by CDMA AES into dbuf.  1: dbuf/obuf hold
++ * it, 0: not that page (or the read failed): the caller reads it again.
++ */
++static int k_read_hw(uint32_t ce, uint32_t page)
++{
++	u32 lpn = hint_lpn;
++	struct cdma_aes aes = {
++		.decrypt = 1, .type = CDMA_AES_128, .key = key1, .data_size = PAGE_BYTES,
++		.gen_iv = lpn_gen_iv, .iv_param = &lpn,
++	};
++	int r = apple_vfl_read_nand_page_aes(avfl, ce, page, dbuf, obuf, &aes);
++
++	if ((r && r != -EUCLEAN) || !user_meta(obuf) || le32_to_cpup((__le32 *)obuf) != lpn) {
++		st_hw_fallback++;
++		return 0;
++	}
++	return 1;
++}
++
++static int k_read_(void *ctx, uint32_t ce, uint32_t page, void *data, uint8_t meta[NAND_META_BYTES]);
+ static int k_read(void *ctx, uint32_t ce, uint32_t page, void *data, uint8_t meta[NAND_META_BYTES])
+ {
+-	int r = apple_vfl_read_nand_page(avfl, ce, page, dbuf, obuf);
++	ktime_t t0 = ktime_get();
++	int r = k_read_(ctx, ce, page, data, meta);
++
++	acc_nand(&tst.kr, t0);
++	return r;
++}
++
++static int k_read_(void *ctx, uint32_t ce, uint32_t page, void *data, uint8_t meta[NAND_META_BYTES])
++{
++	int r, hw = 0;
++	ktime_t t0;
++
++	if (data == ftl.gcbuf)
++		gc_raw_page = ~0u;	/* set again below once this page has read */
++	if (hw_aes && data == hint_buf && hint_lpn != ~0u) {
++		hw = k_read_hw(ce, page);
++		if (hw && !hw_aes_verify) {
++			st_reads++;
++			st_hw++;
++			memcpy(meta, obuf, NAND_META_BYTES);
++			memcpy(data, dbuf, PAGE_BYTES);
++			return NAND_OK;
++		}
++		if (hw)
++			memcpy(vbuf, dbuf, PAGE_BYTES);
++	}
+ 
++	r = apple_vfl_read_nand_page(avfl, ce, page, dbuf, obuf);
+ 	st_reads++;
+ 	if (r == -ENOENT) {
+ 		memset(meta, 0xff, NAND_META_BYTES);
+@@ -108,22 +253,135 @@
+ 	}
+ 	memcpy(meta, obuf, NAND_META_BYTES);
+ 	memcpy(data, dbuf, PAGE_BYTES);
++	if (data == ftl.gcbuf && user_meta(meta) && (gc_raw == 1 || gc_raw == 2)) {
++		gc_raw_page = page;
++		gc_raw_lpn = le32_to_cpup((const __le32 *)meta);
++		gc_raw_mode = gc_raw;
++		if (gc_raw_mode == 1)
++			return NAND_OK;	/* GC: keep the ciphertext, k_write puts it back as it is */
++		memcpy(vbuf, dbuf, PAGE_BYTES);	/* gc_raw=2: compared in k_write */
++	}
++	t0 = ktime_get();
+ 	crypt_page(page, meta, data, 0);
++	acc_add(&tst.dec, t0);
++	if (hw) {
++		st_hw_verified++;
++		if (memcmp(vbuf, data, PAGE_BYTES)) {
++			u32 i;
++
++			for (i = 0; i < PAGE_BYTES && vbuf[i] == ((u8 *)data)[i]; i++)
++				;
++			if (st_hw_mismatch++ < 16)
++				printk(KERN_ERR "t4ftl: hw_aes MISMATCH CE%u page %u lpn %u at byte %u (hw %02x sw %02x)\n",
++				       ce, page, hint_lpn, i, vbuf[i], ((u8 *)data)[i]);
++		}
++	}
+ 	return NAND_OK;
+ }
+ 
++/*
++ * Wait for every program still running (write_async).  A failure there is a
++ * page the FTL already counts as written: no more writes at all after it.
++ */
++static int drain(void)
++{
++	ktime_t t0;
++	int r;
++
++	if (!async_inflight)
++		return wfailed ? -EIO : 0;
++	t0 = ktime_get();
++	async_inflight = 0;
++	r = apple_vfl_drain(avfl);
++	acc_add(&tst.drain, t0);	/* not acc_nand: callers inside k_write/k_erase count it already */
++	if (in_ftl && !in_knand)
++		tst.sub_ns += ktime_to_ns(ktime_sub(ktime_get(), t0));
++	if (r) {
++		tst.drain_fail++;
++		st_err++;
++		wfailed = 1;
++		ftl.failed = 1;		/* yaftl_write/sync: EROFS from now on */
++		printk(KERN_ERR "t4ftl: an async page program failed (%d): no more writes\n", r);
++	}
++	return wfailed ? -EIO : 0;
++}
++
++static int k_write_(void *ctx, uint32_t ce, uint32_t page, const void *data,
++		    const uint8_t meta[NAND_META_BYTES]);
+ static int k_write(void *ctx, uint32_t ce, uint32_t page, const void *data,
+ 		   const uint8_t meta[NAND_META_BYTES])
+ {
++	ktime_t t0 = ktime_get();
+ 	int r;
+ 
+-	if (!writes_on || page / 128 < MIN_WRITE_BLOCK)
++	in_knand = 1;
++	r = k_write_(ctx, ce, page, data, meta);
++	in_knand = 0;
++
++	acc_nand(&tst.kw, t0);
++	return r;
++}
++
++static int k_write_(void *ctx, uint32_t ce, uint32_t page, const void *data,
++		    const uint8_t meta[NAND_META_BYTES])
++{
++	int r, async;
++	ktime_t t0;
++
++	if (!writes_on || page / 128 < MIN_WRITE_BLOCK || wfailed)
++		return -1;
++	if (data == ftl.gcbuf)
++		tst.w_gc++;
++	else if (user_meta(meta))
++		tst.w_user++;
++	else if (meta[9] & 0x08)
++		tst.w_btoc++;
++	else if (meta[9] & 0x04)
++		tst.w_index++;
++	else
++		tst.w_cxt++;
++	/* only plain user pages may still be programming when the next page goes out */
++	async = write_async && user_meta(meta);
++	if (!async && drain())
+ 		return -1;
+ 	memcpy(dbuf, data, PAGE_BYTES);
+ 	memset(obuf, 0xff, 64);
+ 	memcpy(obuf, meta, NAND_META_BYTES);
+-	crypt_page(page, meta, dbuf, 1);
+-	r = apple_vfl_write_nand_page(avfl, ce, page, dbuf, obuf);
++	if (data == ftl.gcbuf && gc_raw_page != ~0u && gc_raw_mode == 1) {
++		/* gcbuf holds the ciphertext k_read left: it can only go back as it is,
++		 * and only as the same logical page */
++		if (!user_meta(meta) || le32_to_cpup((const __le32 *)meta) != gc_raw_lpn) {
++			printk(KERN_ERR "t4ftl: gc_raw: CE%u page %u is not the page read (lpn %u, read %u): not written\n",
++			       ce, page, le32_to_cpup((const __le32 *)meta), gc_raw_lpn);
++			gc_raw_page = ~0u;
++			st_err++;
++			return -1;
++		}
++		st_gc_raw++;
++	} else {
++		t0 = ktime_get();
++		crypt_page(page, meta, dbuf, 1);
++		acc_add(&tst.enc, t0);
++		if (data == ftl.gcbuf && gc_raw_page != ~0u && gc_raw_mode == 2 && user_meta(meta)) {
++			/* gc_raw=2: what gc_raw=1 would have written is the ciphertext as read */
++			st_gc_raw_verified++;
++			if ((gc_raw_lpn != le32_to_cpup((const __le32 *)meta) || memcmp(vbuf, dbuf, PAGE_BYTES)) &&
++			    st_gc_raw_mismatch++ < 16)
++				printk(KERN_ERR "t4ftl: gc_raw verify MISMATCH CE%u page %u lpn %u (read lpn %u)\n",
++				       ce, page, le32_to_cpup((const __le32 *)meta), gc_raw_lpn);
++		}
++	}
++	if (data == ftl.gcbuf)
++		gc_raw_page = ~0u;
++	if (async) {
++		r = apple_vfl_write_nand_page_async(avfl, ce, page, dbuf, obuf);
++		if (!r) {
++			async_inflight = 1;
++			tst.w_async++;
++		}
++	} else {
++		r = apple_vfl_write_nand_page(avfl, ce, page, dbuf, obuf);
++	}
+ 	st_writes++;
+ 	if (r) {
+ 		st_err++;
+@@ -134,11 +392,19 @@
+ 
+ static int k_erase(void *ctx, uint32_t ce, uint32_t block)
+ {
++	ktime_t t0 = ktime_get();
+ 	int r;
+ 
+-	if (!writes_on || block < MIN_WRITE_BLOCK)
++	if (!writes_on || block < MIN_WRITE_BLOCK || wfailed)
++		return -1;
++	/* every page moved out of a block is on the flash before it is erased */
++	in_knand = 1;
++	r = drain();
++	in_knand = 0;
++	if (r)
+ 		return -1;
+ 	r = apple_vfl_erase_nand_block(avfl, ce, block * 128);
++	acc_nand(&tst.ker, t0);
+ 	st_erases++;
+ 	if (r) {
+ 		st_err++;
+@@ -248,13 +514,63 @@
+  * (Before 2026-12-12 every 4 KiB bvec programmed the whole 8 KiB page: two
+  * programs + one read per page.) */
+ static int cache_dirty;
++#define ALL_VALID 0xffff	/* 16 x 512-byte sectors */
++static u16 cache_valid;		/* sectors of pagecache that hold the page's data */
++static u8 *rmwbuf;		/* vmalloc: lazy_rmw fill */
++
++static int ftl_read(u32 lpn, void *buf)
++{
++	int r;
++
++	hint_buf = buf;
++	hint_lpn = lpn;
++	r = yaftl_read(&ftl, lpn, buf);
++	hint_lpn = ~0u;
++	hint_buf = NULL;
++	return r;
++}
++
++/* lazy_rmw: read the page and fill in the sectors no write has given */
++static int page_fill(void)
++{
++	ktime_t t0 = ktime_get();
++	int i;
++
++	if (cache_valid == ALL_VALID)
++		return 0;
++	if (ftl_read(cached_lpn, rmwbuf) < 0)
++		return -EIO;
++	for (i = 0; i < 16; i++)
++		if (!(cache_valid & (1 << i)))
++			memcpy(pagecache + 512 * i, rmwbuf + 512 * i, 512);
++	cache_valid = ALL_VALID;
++	acc_add(&tst.fill, t0);
++	return 0;
++}
+ 
+ static int page_flush(void)
+ {
++	ktime_t t0;
++	u64 sub0;
++	int r;
++
+ 	if (!cache_dirty)
+ 		return 0;
+ 	cache_dirty = 0;
+-	if (yaftl_write(&ftl, cached_lpn, pagecache)) {
++	if (page_fill()) {
++		printk(KERN_ERR "t4ftl: lpn %u: the rest of a partly written page does not read: write lost\n",
++		       cached_lpn);
++		cached_lpn = ~0u;
++		return -EIO;
++	}
++	t0 = ktime_get();
++	sub0 = tst.sub_ns;
++	in_ftl = 1;
++	r = yaftl_write(&ftl, cached_lpn, pagecache);
++	in_ftl = 0;
++	acc_add(&tst.yw, t0);
++	tst.yw.ns -= tst.sub_ns - sub0;		/* yw = FTL bookkeeping only (NAND time excluded) */
++	if (r) {
+ 		cached_lpn = ~0u;
+ 		return -EIO;
+ 	}
+@@ -266,14 +582,15 @@
+ 	int r;
+ 
+ 	if (lpn == cached_lpn)
+-		return 0;
++		return page_fill() ? -EIO : 0;
+ 	if (page_flush())
+ 		return -EIO;
+ 	cached_lpn = ~0u;
+-	r = yaftl_read(&ftl, lpn, pagecache);
++	r = ftl_read(lpn, pagecache);
+ 	if (r < 0)
+ 		return -EIO;
+ 	cached_lpn = lpn;	/* NAND_BLANK: zeroed by yaftl_read */
++	cache_valid = ALL_VALID;
+ 	return 0;
+ }
+ 
+@@ -286,15 +603,33 @@
+ 		if (off + n > p->bytes)
+ 			return -EIO;
+ 		lpn = part_lpn(p, off - in);
+-		if (wr && n == PAGE_BYTES && lpn != cached_lpn) {
++		if (wr && lpn != cached_lpn &&
++		    (n == PAGE_BYTES || (lazy_rmw && !(in % 512) && !(n % 512)))) {
+ 			if (page_flush())
+ 				return -EIO;
+-			cached_lpn = lpn;	/* whole page: no read needed */
+-		} else if (page_get(lpn)) {
+-			return -EIO;
++			cached_lpn = lpn;	/* whole page, or lazy: no read now */
++			cache_valid = 0;
++		} else if (wr && lpn != cached_lpn) {
++			ktime_t t0 = ktime_get();
++
++			if (page_get(lpn))	/* read-modify-write */
++				return -EIO;
++			acc_add(&tst.rmw, t0);
++		} else if (!wr) {
++			if (page_get(lpn))
++				return -EIO;
+ 		}
+ 		if (wr) {
++			if (n == PAGE_BYTES)
++				tst.full++;
++			else
++				tst.part++;
++			/* odd sizes (never seen): have the whole page before writing into it */
++			if (((in % 512) || (n % 512)) && page_fill())
++				return -EIO;
+ 			memcpy(pagecache + in, buf, n);
++			if (!(in % 512) && !(n % 512))
++				cache_valid |= (u16)(((1u << (n / 512)) - 1) << (in / 512));
+ 			cache_dirty = 1;
+ 		} else {
+ 			memcpy(buf, pagecache + in, n);
+@@ -318,8 +653,12 @@
+ 	u64 off = (u64)bio->bi_iter.bi_sector << 9;
+ 	struct bio_vec bv;
+ 	struct bvec_iter it;
++	ktime_t t0;
+ 
+ 	mutex_lock(&ftl_lock);
++	t0 = ktime_get();
++	if (wr)
++		tst.wbytes += bio->bi_iter.bi_size;
+ 	if (wr && (p->ro || !writes_on))
+ 		err = -EROFS;
+ 	if (!err && bio_op(bio) != REQ_OP_READ && bio_op(bio) != REQ_OP_WRITE &&
+@@ -340,10 +679,27 @@
+ 	/* the dirty page waits for the next page or a flush (BLK_FEAT_WRITE_CACHE:
+ 	 * ext4 flushes on every commit); FUA/flush write it out now */
+ 	if (!err && ((wr && (bio->bi_opf & (REQ_PREFLUSH | REQ_FUA))) || bio_op(bio) == REQ_OP_FLUSH)) {
++		ktime_t t1 = ktime_get();
++
+ 		err = page_flush();
+-		if (!err)
++		if (!err) {
++			ktime_t t2 = ktime_get();
++			u64 sub0 = tst.sub_ns;
++
++			in_ftl = 1;
+ 			err = yaftl_sync(&ftl) ? -EIO : 0;
++			in_ftl = 0;
++			acc_add(&tst.ysync, t2);
++			tst.ysync.ns -= tst.sub_ns - sub0;	/* bookkeeping only, like yw */
++		}
++		if (!err)
++			err = drain();		/* a flush means: on the flash */
++		acc_add(&tst.flush, t1);
+ 	}
++	/* write_async=1: nothing of a write bio is still programming when it completes */
++	if (wr && write_async != 2 && drain() && !err)
++		err = -EIO;
++	acc_add(wr ? &tst.wbio : &tst.rbio, t0);
+ 	mutex_unlock(&ftl_lock);
+ 	bio->bi_status = errno_to_blk_status(err);
+ 	bio_endio(bio);
+@@ -432,10 +788,12 @@
+ 	r = -ENOMEM;
+ 	dbuf = kmalloc(PAGE_BYTES, GFP_KERNEL);
+ 	obuf = kmalloc(64, GFP_KERNEL);
++	vbuf = kmalloc(PAGE_BYTES, GFP_KERNEL);
++	rmwbuf = vmalloc(PAGE_BYTES);
+ 	pagecache = vmalloc(PAGE_BYTES);
+ 	tfm1 = kzalloc(sizeof(*tfm1), GFP_KERNEL);
+ 	tfm2 = kzalloc(sizeof(*tfm2), GFP_KERNEL);
+-	if (!dbuf || !obuf || !pagecache || !tfm1 || !tfm2)
++	if (!dbuf || !obuf || !vbuf || !rmwbuf || !pagecache || !tfm1 || !tfm2)
+ 		goto out;
+ 	if (aes_preparekey(tfm1, (const u8 *)key1, 16) || aes_preparekey(tfm2, (const u8 *)key2, 16))
+ 		goto out;
+@@ -496,7 +854,34 @@
+ 
+ int t4ftl_stats(char *buf, int len)
+ {
+-	return snprintf(buf, len, "attached %d writes %d reads %lu writes %lu erases %lu errors %lu "
+-			"free_blocks %u user_pages %u gc_pages %u\n", attached, writes_on, st_reads,
+-			st_writes, st_erases, st_err, ftl.free_blocks, ftl.st_user, ftl.st_gc_pages);
++	unsigned long pages = tst.w_user ? tst.w_user : 1;
++	int n;
++
++	n = scnprintf(buf, len, "attached %d writes %d reads %lu writes %lu erases %lu errors %lu "
++			"free_blocks %u user_pages %u gc_pages %u\n"
++			"t4ftl: hw_aes %d reads %lu fallback %lu verified %lu MISMATCH %lu; "
++			"gc_raw %d pages %lu verified %lu MISMATCH %lu\n", attached, writes_on, st_reads,
++			st_writes, st_erases, st_err, ftl.free_blocks, ftl.st_user, ftl.st_gc_pages,
++			hw_aes, st_hw, st_hw_fallback, st_hw_verified, st_hw_mismatch,
++			gc_raw, st_gc_raw, st_gc_raw_verified, st_gc_raw_mismatch);
++	/* per user page written (x1000 = per mille), times in us */
++	n += scnprintf(buf + n, len - n,
++		"t4ftl-w: write_async %d lazy_rmw %d | wbios %lu avg_kb %llu avg_us %u | rbios %lu avg_us %u | "
++		"flushes %lu avg_us %u (ftl sync %u) drains %lu avg_us %u fail %lu\n"
++		"t4ftl-w: programs user %lu gc %lu index %lu btoc %lu cxt %lu async %lu erases %lu | "
++		"per 1000 user pages: gc %lu meta %lu erases %lu flushes %lu rmw %lu fills %lu\n"
++		"t4ftl-w: avg_us k_write %u (encrypt %u) k_read %u (decrypt %u) erase %u rmw %u fill %u "
++		"ftl_bookkeeping/page %u | writes full %lu partial %lu (%lu%% partial)\n",
++		write_async, lazy_rmw, tst.wbio.n,
++		tst.wbio.n ? div64_u64(tst.wbytes, (u64)tst.wbio.n * 1024) : 0, acc_avg(&tst.wbio),
++		tst.rbio.n, acc_avg(&tst.rbio), tst.flush.n, acc_avg(&tst.flush), acc_avg(&tst.ysync),
++		tst.drain.n, acc_avg(&tst.drain), tst.drain_fail,
++		tst.w_user, tst.w_gc, tst.w_index, tst.w_btoc, tst.w_cxt, tst.w_async, tst.ker.n,
++		tst.w_gc * 1000 / pages, (tst.w_index + tst.w_btoc + tst.w_cxt) * 1000 / pages,
++		tst.ker.n * 1000 / pages, tst.flush.n * 1000 / pages, tst.rmw.n * 1000 / pages,
++		tst.fill.n * 1000 / pages,
++		acc_avg(&tst.kw), acc_avg(&tst.enc), acc_avg(&tst.kr), acc_avg(&tst.dec), acc_avg(&tst.ker),
++		acc_avg(&tst.rmw), acc_avg(&tst.fill), acc_avg(&tst.yw),
++		tst.full, tst.part, tst.full + tst.part ? tst.part * 100 / (tst.full + tst.part) : 0);
++	return n;
+ }
+--- a/drivers/block/t4nand/t4nand-main.c
++++ b/drivers/block/t4nand/t4nand-main.c
+@@ -234,9 +234,12 @@
+ 		{ "page_size", NAND_PAGE_SIZE }, { "oob_alloc", NAND_OOB_ALLOC },
+ 		{ "bytes_per_spare", NAND_BYTES_PER_SPARE }, { "ecc_bits", NAND_ECC_BITS },
+ 	};
+-	char st[256];
++	char *st = kmalloc(PAGE_SIZE, GFP_KERNEL);
+ 	int i, d;
+ 
++	if (!st)
++		return -ENOMEM;
++
+ 	seq_printf(m, "started %d lperf1 %lu devices %d chips %d\n", started, lperf1_hz,
+ 		   vfl.num_devices, vfl.num_chips);
+ 	for (i = 0; started && i < ARRAY_SIZE(k); i++) {
+@@ -247,8 +250,11 @@
+ 	}
+ 	for (i = 0; i < vfl.num_chips; i++)
+ 		seq_printf(m, "chip %d: bus %d ce %d\n", i, vfl.chips[i].bus, vfl.chips[i].chip);
+-	t4ftl_stats(st, sizeof(st));
++	t4ftl_stats(st, PAGE_SIZE);
++	seq_puts(m, st);
++	t4_h2fmi_stats(st, PAGE_SIZE);
+ 	seq_puts(m, st);
++	kfree(st);
+ 	return 0;
+ }
+ DEFINE_SHOW_ATTRIBUTE(info);
+@@ -303,6 +309,17 @@
+ 	return r;
+ }
+ 
++/* 2026-12-14: the same counters without debugfs: cat /sys/module/t4nand/parameters/stats */
++static int stats_get(char *buf, const struct kernel_param *kp)
++{
++	int n = t4ftl_stats(buf, PAGE_SIZE);
++
++	return n + t4_h2fmi_stats(buf + n, PAGE_SIZE - n);
++}
++static const struct kernel_param_ops stats_ops = { .get = stats_get };
++module_param_cb(stats, &stats_ops, NULL, 0444);
++MODULE_PARM_DESC(stats, "t4ftl + h2fmi counters (read-only)");
++
+ static const struct file_operations raw_fops = { .write = raw_write, .read = raw_read };
+ 
+ static ssize_t ftl_write(struct file *f, const char __user *u, size_t n, loff_t *p)
+--- a/drivers/block/t4nand/t4nand.h
++++ b/drivers/block/t4nand/t4nand.h
+@@ -14,4 +14,5 @@
+ 		  phys_addr_t base_pa, int gate, int gate_bch);
+ int t4ftl_attach(struct apple_vfl *v);
+ int t4ftl_stats(char *buf, int len);
++int t4_h2fmi_stats(char *buf, int len);
+ #endif

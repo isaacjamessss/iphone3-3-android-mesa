@@ -1,0 +1,81 @@
+#!/bin/busybox sh
+# iPhone 4 NFS-boot initramfs: root comes from the PC over USB (phone 192.168.7.2, PC 192.168.7.1).
+# PC exports /srv/iphone4 (BOOT file: android | alpine | shell) + the trees it names (see lp51/README).
+/bin/busybox --install -s /bin
+export PATH=/usr/sbin:/bin
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs devtmpfs /dev 2>/dev/null
+T=/dev/tty0
+# app boot: CLCD window 0 -> Linux's simplefb (phys 0x0f700000 = bus 0x4f700000)
+[ "$(peek 0x89004044 | cut -d" " -f3)" != 4f700000 ] && peek 0x89004044=0x4f700000 0x8900404c=1 >/dev/null
+echo "=== iPhone 4 NFS boot ($(uname -r)) ===" > $T
+# serial rescue shell (ttyGS0 = PC ttyACM0): only on fallback paths. In NAND-Android mode
+# Android's t4-serial owns the port (two shells split every keystroke, 2026-12-12)
+serial_on() { ( while true; do [ -c /dev/ttyGS0 ] && setsid sh -c 'exec sh <>/dev/ttyGS0 >&0 2>&1'; sleep 1; done ) & }
+fail() { echo "FAILED: $*  (shell on USB serial)" > $T; serial_on; exec sh; }
+ip link set lo up
+# ---- NAND (t4nand: iOS FTL -> LwVM "Linux" ext4 = /t4). Android 5.1 lives in /t4/lp51:
+#      root/ (ramdisk tree), system.sfs (loop -> /system), data/. No /t4/lp51 or /t4/NFS -> NFS boot.
+insmod /lib/modules/squashfs.ko 2>/dev/null
+insmod /lib/modules/logger.ko 2>/dev/null	# /dev/log/* for Android <= 4.4 (5.x uses logd)
+echo "NAND: scanning the FTL (~30 s)" > $T
+insmod /lib/modules/t4nand.ko autoattach=1 writes=1 apple_flash_allow_write=1
+for i in $(seq 20); do [ -b /dev/t4data ] && break; sleep 0.5; done
+# which Android: /t4/OS names a directory /t4/<OS>/{root,system.sfs,data} (default kk44, else lp51)
+if [ -b /dev/t4data ] && mount -t ext4 -o noatime /dev/t4data /t4 && [ ! -e /t4/NFS ] && {
+     OS=$(cat /t4/OS 2>/dev/null); [ -n "$OS" ] || OS=kk44; [ -d /t4/$OS/root ] || OS=lp51; [ -d /t4/$OS/root ]; }; then
+  echo "NAND ok: Android from flash (/t4/$OS)" > $T
+  mount --bind /t4/$OS/root /newroot
+  # plain directory preferred: ART mmaps the 51 MB boot.oat, xz squashfs page faults starve zygote
+  if [ -d /t4/$OS/system/framework ]; then mount --bind /t4/$OS/system /newroot/system
+  else mount -t squashfs -o ro,loop /t4/$OS/system.sfs /newroot/system || fail "mount /t4/$OS/system.sfs"; fi
+  mkdir -p /t4/$OS/data; chown 1000:1000 /t4/$OS/data; chmod 0771 /t4/$OS/data
+  # t4flip must match this kernel: Android t4-flip.sh insmods /t4/t4flip.ko (= NAND /t4/$OS/root/t4)
+  [ -f /lib/modules/t4flip.ko ] && mkdir -p /t4/$OS/root/t4 && cp /lib/modules/t4flip.ko /t4/$OS/root/t4/t4flip.ko && chmod 644 /t4/$OS/root/t4/t4flip.ko
+  mount --bind /t4/$OS/data /newroot/data
+  # SGX535 GPU (Mesa sgx under libEGL_t4sgx): /t4/<OS>/GPU opts in. Load ONCE per boot (reloads wedge it).
+  if [ -e /t4/$OS/GPU ]; then
+    echo "GPU: loading powervr_sgx (a2 microkernel)" > $T
+    for m in gpu-sched drm_exec drm_gpuvm powervr_sgx; do insmod /lib/modules/sgx/$m.ko; done
+    for i in $(seq 20); do [ -e /dev/dri/renderD128 ] && break; sleep 0.25; done
+    ls /dev/dri > $T 2>&1
+  fi
+  pmutool set 0x16 0x02 >/dev/null 2>&1; usleep 20000
+  case "$(pmutool r 0x50 2>/dev/null)" in *"= 0x11") pmutool set 0x50 0x02 >/dev/null 2>&1;; esac
+  mkdir -p /dev/input; t4-touch-input > /tmp/touch.log 2>&1 &
+  ( for i in $(seq 40); do [ -e /sys/class/net/usb0 ] && break; sleep 0.5; done
+    ip link set usb0 up; ip addr add 192.168.7.2/24 dev usb0 ) 
+  # boot log on the NAND (Android init runs it; see /bootlog.sh)
+  mkdir -p /newroot/t4; cp /bootlog.sh /newroot/t4/bootlog.sh; chmod 755 /newroot/t4/bootlog.sh
+  grep -q t4-bootlog /newroot/init.t4.rc || printf '\nservice t4-bootlog /t4ram/busybox sh /t4/bootlog.sh\n    class core\n    user root\n    group root\n' >> /newroot/init.t4.rc
+  sync
+  echo "switching to Android (NAND)" > $T
+  exec switch_root /newroot /init
+fi
+for i in $(seq 40); do [ -e /sys/class/net/usb0 ] && break; sleep 0.5; done
+ip link set usb0 up; ip addr add 192.168.7.2/24 dev usb0
+serial_on
+echo "usb0 192.168.7.2; waiting for the PC's NFS server 192.168.7.1:/srv/iphone4" > $T
+mkdir -p /mnt/srv
+n=0; until mount -t nfs -o nolock,vers=3,tcp 192.168.7.1:/srv/iphone4 /mnt/srv 2>/dev/null; do
+  n=$((n+1)); [ $((n % 10)) = 1 ] && echo "  no NFS yet ($n)" > $T; sleep 2; done
+B=$(cat /mnt/srv/BOOT 2>/dev/null); B=${B:-android}
+echo "BOOT=$B" > $T
+case "$B" in
+android)
+  mount -t nfs -o nolock,vers=3,tcp,rsize=65536,wsize=65536,nocto,actimeo=600,noatime 192.168.7.1:/srv/iphone4/android /newroot || exec sh
+  # touch: power the controller, iBEC's PMU GPIO0 0x11 -> 0x13 (verified value), userspace N1 driver (uinput)
+  pmutool set 0x16 0x02 >/dev/null 2>&1; usleep 20000
+  case "$(pmutool r 0x50 2>/dev/null)" in *"= 0x11") pmutool set 0x50 0x02 >/dev/null 2>&1;; esac
+  mkdir -p /dev/input; t4-touch-input > /tmp/touch.log 2>&1 &
+  umount /mnt/srv
+  # /data in RAM: the USB link only stays up when the phone mostly receives (dwc2 IN stalls)
+  mount -t tmpfs -o mode=0771,uid=1000,gid=1000 tmpfs /newroot/data
+  echo "switching to Android (/data in RAM)" > $T
+  exec switch_root /newroot /init ;;
+alpine)
+  mount -t nfs -o nolock,vers=3,tcp 192.168.7.1:/srv/iphone4/alpine /newroot || exec sh
+  umount /mnt/srv
+  exec switch_root /newroot /init ;;
+*)
+  echo "BOOT=$B: shell on ttyGS0" > $T; exec sh ;;
+esac

@@ -1,0 +1,63 @@
+PROPOSAL ONLY (perf 2026-12-14): not built, not tested, not applied to src/linux-7.3.
+drivers/gpu/drm/powervr_sgx: on ARMv7, detect exporters that map an import
+write-combined / uncached for the kernel (kmap_uncached was x86-only, so on the
+iPhone 4 every import was flushed by MVA or with flush_cache_all around every
+job that lists it). See gltests/PERF-MESA-2026-12-14.md, "Kernel proposals".
+
+--- a/drivers/gpu/drm/powervr_sgx/pvrsgx_prime.c	2026-12-14 19:49:18.064687813 -0600
++++ b/drivers/gpu/drm/powervr_sgx/pvrsgx_prime.c	2026-12-14 19:49:18.076065735 -0600
+@@ -205,6 +205,54 @@
+ 	}
+ 	return true;
+ }
++#elif IS_ENABLED(CONFIG_ARM) && !IS_ENABLED(CONFIG_ARM_LPAE)
++/*
++ * PROPOSAL (perf 2026-12-14, UNTESTED, not built): the ARMv7 (2-level page
++ * table) counterpart. Whether every page of the exporter's kernel mapping is
++ * mapped by a small page whose memory type never allocates cache lines:
++ * strongly-ordered (L_PTE_MT_UNCACHED) or normal non-cacheable, which is what
++ * pgprot_writecombine() / dma_alloc_wc() give (L_PTE_MT_BUFFERABLE). Then the
++ * kernel alias holds no lines and every flush of the import is skipped
++ * (import_uncached), including the two whole-cache flushes a frame of a
++ * window import past 256 KiB costs now.
++ *
++ * Caveats: a section-mapped address (lowmem without CMA's page mapping) is
++ * taken as cached; the exporter's *user* mappings (gralloc in SurfaceFlinger
++ * and the app) must be write-combined too (t4flip / CMA dma_mmap_wc), or a
++ * cached user alias could still hold lines: check the exporter before
++ * relying on it.
++ */
++static bool kmap_uncached(const void *vaddr, size_t size)
++{
++	for (size_t off = 0; off < size; off += PAGE_SIZE) {
++		unsigned long a = (unsigned long)vaddr + off;
++		pgd_t *pgd = pgd_offset_k(a);
++		p4d_t *p4d;
++		pud_t *pud;
++		pmd_t *pmd;
++		pte_t *pte;
++
++		if (pgd_none(*pgd))
++			return false;
++		p4d = p4d_offset(pgd, a);
++		pud = pud_offset(p4d, a);
++		pmd = pmd_offset(pud, a);
++		/* none, or a section: no PTE to read the type from */
++		if (pmd_none(*pmd) || (pmd_val(*pmd) & PMD_TYPE_MASK) != PMD_TYPE_TABLE)
++			return false;
++		pte = pte_offset_kernel(pmd, a);
++		if (!pte_present(*pte))
++			return false;
++		switch (pte_val(*pte) & L_PTE_MT_MASK) {
++		case L_PTE_MT_UNCACHED:
++		case L_PTE_MT_BUFFERABLE:
++			break;
++		default:
++			return false;
++		}
++	}
++	return true;
++}
+ #else
+ static bool kmap_uncached(const void *vaddr, size_t size)
+ {

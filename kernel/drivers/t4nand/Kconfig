@@ -1,0 +1,7 @@
+config T4NAND
+	tristate "iPhone 4 (S5L8930) NAND: H2FMI + VSVFL + YAFTL + LwVM block devices"
+	depends on ARM && OF
+	select CRYPTO_LIB_AES
+	help
+	  Linux block devices for the LwVM "LinuxSystem"/"Linux" partitions on
+	  the iPhone 4's iOS 6 flash (port of the iDroid 3.0 t4ftl driver).

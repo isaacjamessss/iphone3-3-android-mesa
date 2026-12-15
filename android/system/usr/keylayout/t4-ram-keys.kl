@@ -1,0 +1,11 @@
+# T4 physical buttons with the existing RAM kernel's scan codes.
+# Home short press is emitted on release (28); a held Home emits 102 once.
+# Power short press is emitted on release (1); a held Power emits MENU (139).
+# The existing kernel owns this release/hold threshold; this layout changes
+# only Android meanings. There is no separate physical Back button.
+key 28 HOME WAKE
+key 102 HOME WAKE
+key 1 POWER WAKE
+key 139 MENU WAKE_DROPPED
+key 115 VOLUME_UP
+key 114 VOLUME_DOWN

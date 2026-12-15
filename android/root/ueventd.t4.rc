@@ -1,0 +1,4 @@
+/dev/dri/*                0666   system     graphics
+/dev/uinput               0660   system     input
+/dev/graphics/fb0         0660   system     graphics
+/dev/t4audio              0666   root       audio
