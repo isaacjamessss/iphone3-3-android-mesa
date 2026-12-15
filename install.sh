@@ -3,6 +3,9 @@
 # on an iPhone 4 CDMA (iPhone3,3) next to iOS 6.1.3. Run the steps in order; each one checks
 # what it needs, tells you what to do next, and asks before it writes anything to the phone.
 #
+#   ./install.sh setup-pc      install the PC packages the installer needs (asks first)
+#   ./install.sh all           do every step below in order (stops between steps)
+#
 #   ./install.sh check         PC + phone checks (nothing is written)
 #   ./install.sh partitions    phone in iOS: make sure the "Linux" partition exists (once per phone)
 #   ./install.sh image         PC only: download Google's KitKat image and build the Android tree
@@ -18,11 +21,13 @@ cd "$(dirname "$0")"
 S=$PWD/scripts
 
 case "${1:-help}" in
+    setup-pc)    exec bash "$S/setup-pc.sh" ;;
+    all)         exec bash "$S/all.sh" ;;
     check)       exec bash "$S/check.sh" ;;
     partitions)  exec bash "$S/partitions.sh" ;;
     image)       exec bash "$S/build-image.sh" ;;
     flash-image) exec bash "$S/flash-image.sh" ;;
     boot-files)  exec bash "$S/boot-files.sh" ;;
     first-boot)  exec bash "$S/first-boot.sh" ;;
-    *)           sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *)           sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

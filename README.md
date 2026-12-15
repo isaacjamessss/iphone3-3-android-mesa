@@ -5,6 +5,13 @@ storage next to iOS 6.1.3, on a **mainline Linux 7.3.6** kernel, with **GPU-acce
 fully open-source driver stack** for the PowerVR SGX535 (Mesa's `sgx` gallium driver + the `powervr_sgx`
 DRM kernel driver + an open GPU microkernel). No Apple or Imagination GPU blobs.
 
+> **⚠️ Work in progress.** The UI is rendered by the GPU, but **poorly**: it works, yet it is slow and
+> choppy. **Games are WIP and mostly don't boot yet.** The CPU is **overclocked to 1 GHz** by default (see
+> below). Treat this as a tech demo, not a daily phone.
+>
+> **New to this? Start with [BEGINNERS.md](BEGINNERS.md)**: a step-by-step guide. Nothing needs to be
+> compiled or downloaded by hand; the scripts fetch every missing piece.
+
 You start it from iOS with one tap (the **Ip4Boot** app). No computer is needed after the install, and iOS
 keeps working.
 
@@ -16,14 +23,14 @@ keeps working.
 | Works | Notes |
 |---|---|
 | Android 4.4.2 KitKat from the NAND | system, apps and data on the phone's flash; everything you install stays |
-| GPU-accelerated UI | open-source Mesa SGX535 driver, zero-copy compositing (SurfaceFlinger renders straight into the scanout buffer) |
+| GPU-rendered UI (slow) | open-source Mesa SGX535 driver, zero-copy compositing (SurfaceFlinger renders straight into the scanout buffer). Works, but laggy/choppy: still being optimized |
 | Wi-Fi | brcmfmac (BCM4329) + AOSP wpa_supplicant_8: Settings > Wi-Fi, WPA/WPA2 |
 | Speaker audio | music, videos, ringtones, UI sounds |
 | Touch screen | with your phone's own factory calibration |
 | Buttons | Home, Power (screen off/on, hold = power menu), Volume up/down; the **ring/silent switch = Back** |
 | Screen off + brightness | brightness slider and auto screen-off |
 | Shared storage | one `/sdcard` for all apps |
-| 1 GHz CPU | the A4 overclocked from 800 MHz (iPad 1 clock, stock voltage); can be switched off |
+| 1 GHz CPU (**overclock, on by default**) | the A4 overclocked from 800 MHz (iPad 1 clock, stock voltage); stable on the test phone; switch it off with `adb shell rm /t4/oc-1000` if yours crashes or gets hot |
 | Boots from iOS | Ip4Boot app, no PC needed after the install |
 | Persistent apps and data | everything is on the flash |
 | Flash speed | ~5.6 MB/s writes, ~4 MB/s reads |
@@ -34,7 +41,7 @@ keeps working.
 | Camera, Bluetooth, microphone | no drivers |
 | Headphone jack detection | audio always goes to the speaker |
 | Boot animation | the screen stays black until the lock screen |
-| Some games | GLSurfaceView games asking for MSAA configs can show black (e.g. Flappy Bird) |
+| Games (WIP) | most 3D/GL games don't boot yet (black screen or close). MSAA requests are now refused so the GPU no longer locks up (Flappy Bird case); this fix is not yet tested on the phone |
 | 1.2 GHz | not stable at stock voltage |
 
 ## What you need
@@ -44,9 +51,9 @@ keeps working.
 - **iOS 6.1.3, jailbroken** (e.g. p0sixspwn), with **OpenSSH** and **Link Identity Editor (ldid)** from Cydia.
   You need the iOS root password (Cydia's default is `alpine`; change it with `passwd`).
 - About **4 GB free in iOS** (Settings > General > Usage) if the phone was never partitioned for Android.
-- A **Linux PC** with a USB cable and ~6 GB free disk space. Packages (Debian/Ubuntu names):
+- A **Linux PC** with a USB cable and ~6 GB free disk space. `./install.sh setup-pc` installs the packages for you; by hand (Debian/Ubuntu names):
   ```
-  sudo apt install python3 python3-cryptography curl unzip fakeroot e2fsprogs cpio gzip patch \
+  sudo apt install python3 python3-cryptography usbmuxd curl unzip fakeroot e2fsprogs cpio gzip patch \
                    clang llvm openssh-client libimobiledevice-utils libusbmuxd-tools git adb
   ```
   (Arch: `python python-cryptography curl unzip fakeroot e2fsprogs cpio gzip patch clang llvm openssh
@@ -54,6 +61,9 @@ keeps working.
 - An iTunes/Finder backup of the phone, just in case.
 
 ## Install (about 30 minutes, mostly waiting)
+
+**Short version:** `./install.sh setup-pc` (installs the PC packages), then `./install.sh all` (runs every
+step below in order). Full walkthrough for beginners: [BEGINNERS.md](BEGINNERS.md).
 
 Each step is one command. Each step checks what it needs first, tells you what to do next, and asks before
 it writes anything to the phone. If a step fails, fix what it says and run the same step again.

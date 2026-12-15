@@ -409,16 +409,58 @@ EXPORT const char *eglQueryString(EGLDisplay d, EGLint name)
 	return ext;
 }
 
+static int cfg_is_msaa(EGLDisplay d, EGLConfig c);
 EXPORT EGLBoolean eglGetConfigs(EGLDisplay d, EGLConfig *c, EGLint n, EGLint *num)
 {
-	return m_eglGetConfigs(d, c, n, num);
+	EGLConfig all[128];
+	EGLint got = 0, k = 0;
+	if (!m_eglGetConfigs(d, all, 128, &got))
+		return EGL_FALSE;
+	for (EGLint i = 0; i < got; i++) {
+		if (cfg_is_msaa(d, all[i]))
+			continue;	/* see eglChooseConfig: MSAA faults the SGX535 */
+		if (c && k < n)
+			c[k] = all[i];
+		k++;
+	}
+	if (num)
+		*num = c ? (k < n ? k : n) : k;
+	return EGL_TRUE;
 }
+/* 2026-12-15: no multisampled configs for apps. Mesa sgx's MSAA path faults the SGX535 (Flappy Bird's 4x
+ * GLSurfaceView config: 60 job faults, then the GPU was marked lost and nothing rendered until a reboot).
+ * Requests for samples become requests for none, and MSAA configs are filtered out of every list, so
+ * choosers that walk the list (AndEngine) fall back to a single-sample config. */
+static int cfg_is_msaa(EGLDisplay d, EGLConfig c)
+{
+	EGLint s = 0, b = 0;
+	m_eglGetConfigAttrib(d, c, EGL_SAMPLES, &s);
+	m_eglGetConfigAttrib(d, c, EGL_SAMPLE_BUFFERS, &b);
+	return s > 1 || b > 0;
+}
+
 EXPORT EGLBoolean eglChooseConfig(EGLDisplay d, const EGLint *attr, EGLConfig *c, EGLint n, EGLint *num)
 {
 	EGLint *a = fix_attribs(attr);
-	EGLBoolean r = m_eglChooseConfig(d, a, c, n, num);
+	for (EGLint *p = a; *p != EGL_NONE; p += 2)
+		if (p[0] == EGL_SAMPLES || p[0] == EGL_SAMPLE_BUFFERS)
+			p[1] = 0;
+	EGLConfig all[128];
+	EGLint got = 0, k = 0;
+	EGLBoolean r = m_eglChooseConfig(d, a, all, 128, &got);
 	free(a);
-	return r;
+	if (!r)
+		return r;
+	for (EGLint i = 0; i < got; i++) {
+		if (cfg_is_msaa(d, all[i]))
+			continue;
+		if (c && k < n)
+			c[k] = all[i];
+		k++;
+	}
+	if (num)
+		*num = c ? (k < n ? k : n) : k;
+	return EGL_TRUE;
 }
 EXPORT EGLBoolean eglGetConfigAttrib(EGLDisplay d, EGLConfig c, EGLint attr, EGLint *v)
 {
