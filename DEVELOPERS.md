@@ -77,7 +77,7 @@ Performance notes: docs/PERF-MESA-2026-12-14.md (per-draw CPU cost, `debug.mesa.
 | `ios/` | Ip4Boot.app (+ source), `ip4boot`, `kloader`, iOS helper tools (`t4-sparseput`, `devsize`, `t4-hfs`) |
 | `kernel/` | `linux-7.3.6-iphone4.patch` (everything vs kernel.org 7.3.6), `config`, readable copies of our drivers, older diffs, `build-kernel.sh` |
 | `mesa/` | `mesa-26.2.5-sgx.patch` (everything vs Mesa 26.2.5), readable driver copies in `src/`, `build-android.sh` |
-| `android-src/` | sources of the Android-side pieces: EGL wrapper, gralloc, audio HAL + tools, lights HAL, buttons, pmutool |
+| `android-src/` | sources of the Android-side pieces: EGL wrapper, gralloc, audio HAL + tools, lights HAL, buttons, pmutool, Audio Output app (`audioroute/`, prebuilt in android/system/app) |
 | `wifi/` | Wi-Fi notes, kernel patch, loader, supplicant build (AOSP wpa_supplicant_8), scan tool |
 | `tools/oc/` | CPU clock scripts (800/1000/1200 MHz) |
 | `gltests/` | GL test programs and benchmark scripts (`scripts/shadefast.sh`, `swipefast.sh`, `libdeploy.sh`) |
@@ -91,7 +91,7 @@ cctools ld (only for the iOS app/tools).
 
 **Kernel + modules:** `kernel/build-kernel.sh` (downloads 7.3.6 from kernel.org, applies the patch, builds
 with `kernel/config`). Base: kernel.org Linux 7.3.6 plus the S5L8930 (Apple A4) platform from the
-linux-apple-n90 mainline port (6.17-rc1), forward-ported to 7.3 (`arch/arm/mach-s5l8930`, the n90/k48
+[archeYR/linux `apple-n90`](https://github.com/archeYR/linux/tree/apple-n90) mainline port (6.17-rc1, commit 8e79d535), forward-ported to 7.3 (`arch/arm/mach-s5l8930`, the n90/k48
 device trees, clocksource, irqchip, USB PHY, UART), then our drivers: `drivers/block/t4nand` (NAND),
 `drivers/gpu/drm/powervr_sgx`, `sound/arm/t4audio.c`, `drivers/mmc/host/sdhci-t4.c`, brcmfmac fixes for
 Apple's BCM4329 firmware, Android logger/ashmem. Copy the new `out/zImage-dtb` to `boot/` and the modules

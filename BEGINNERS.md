@@ -13,6 +13,8 @@ this repository.
 > - The CPU runs **overclocked to 1 GHz** (stock is 800 MHz; 1 GHz is the iPad 1's clock, at stock
 >   voltage). It has been stable on the test phone. If yours crashes or gets hot, switch it off (see
 >   "Turning off the overclock" below).
+> - The newest GPU speed-up build in this repo **has not been run on the phone yet**: if the screen shows
+>   glitches, see TROUBLESHOOTING.md ("Mesa CPU-saving caches").
 > - No calls, SMS, mobile data, camera, Bluetooth or microphone.
 > - iOS stays installed and the phone always powers on into iOS. Android is something you start from iOS.
 
@@ -97,6 +99,12 @@ If a step fails, it says why. Fix that, then run just that step again (for examp
 
 **Buttons:** Home = Home · Power = screen off/on (hold = power menu) · Volume = volume ·
 **Ring/silent switch = Back**.
+
+**Headphones:** Android does not notice when you plug them in. Open the **Audio Output** app and tap
+**Headphones** (or **Speaker** to switch back).
+
+**Wi-Fi:** Settings > Wi-Fi > tap your network > password. If it doesn't show up, see [WIFI.md](WIFI.md)
+(`./install.sh wifi` checks everything for you).
 
 **Back to iOS:** hold **Power + Home** ~10 s until the Apple logo. Your Android apps and files stay on the
 phone for next time. This also gets you out of anything frozen.

@@ -13,6 +13,10 @@
 #   ./install.sh boot-files    phone in iOS: build + install the boot files and the Ip4Boot app
 #   ./install.sh first-boot    what to do on the phone (no PC needed from here on)
 #
+#   Later, with Android running and the cable plugged in:
+#   ./install.sh adb           connect adb over the USB cable
+#   ./install.sh wifi          check Wi-Fi (also: wifi restart, wifi log); see WIFI.md
+#
 # Settings (environment variables): SSH_PORT (default 2223), WORK (default ./work),
 # SOUNDS=0 (skip the Android 4.0 ringtones download), SDK_ZIP=/path/to/armeabi-v7a-19_r05.zip
 # (use a zip you already have), REAL_MAC=0 (use the placeholder Wi-Fi MAC 02:1a:11:00:00:01).
@@ -29,5 +33,7 @@ case "${1:-help}" in
     flash-image) exec bash "$S/flash-image.sh" ;;
     boot-files)  exec bash "$S/boot-files.sh" ;;
     first-boot)  exec bash "$S/first-boot.sh" ;;
-    *)           sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' ;;
+    adb)         exec bash "$S/adb-connect.sh" ;;
+    wifi)        shift; exec bash "$S/wifi.sh" "$@" ;;
+    *)           sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

@@ -69,6 +69,9 @@ To make a change permanent, edit the `write /sys/module/t4nand/parameters/...` l
 
 ## Wi-Fi does not come up
 
+Start with `./install.sh wifi` (Android running, cable plugged in): it checks everything and says what
+to do. Full guide: [WIFI.md](WIFI.md).
+
 - `./install.sh flash-image` warns if the phone's iOS has a different Wi-Fi firmware than the tested
   4.221.90.5. Wi-Fi may not work then; everything else does.
 - Without a MAC address the chip never starts its radio. The installer writes your phone's own MAC

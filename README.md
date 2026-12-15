@@ -9,6 +9,10 @@ DRM kernel driver + an open GPU microkernel). No Apple or Imagination GPU blobs.
 > choppy. **Games are WIP and mostly don't boot yet.** The CPU is **overclocked to 1 GHz** by default (see
 > below). Treat this as a tech demo, not a daily phone.
 >
+> **The newest GPU speed-up build has not been run on the phone yet.** The Mesa library shipped here has the
+> 2026-12-14 CPU-saving changes and the EGL library has a new MSAA fix; both are built but untested on
+> hardware. If the UI renders wrong, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md) ("Mesa CPU-saving caches").
+>
 > **New to this? Start with [BEGINNERS.md](BEGINNERS.md)**: a step-by-step guide. Nothing needs to be
 > compiled or downloaded by hand; the scripts fetch every missing piece.
 
@@ -24,8 +28,8 @@ keeps working.
 |---|---|
 | Android 4.4.2 KitKat from the NAND | system, apps and data on the phone's flash; everything you install stays |
 | GPU-rendered UI (slow) | open-source Mesa SGX535 driver, zero-copy compositing (SurfaceFlinger renders straight into the scanout buffer). Works, but laggy/choppy: still being optimized |
-| Wi-Fi | brcmfmac (BCM4329) + AOSP wpa_supplicant_8: Settings > Wi-Fi, WPA/WPA2 |
-| Speaker audio | music, videos, ringtones, UI sounds |
+| Wi-Fi | brcmfmac (BCM4329) + AOSP wpa_supplicant_8: Settings > Wi-Fi, WPA/WPA2. Guide + check script: [WIFI.md](WIFI.md) |
+| Speaker + headphone audio | music, videos, ringtones, UI sounds. Pick the output with the **Audio Output** app |
 | Touch screen | with your phone's own factory calibration |
 | Buttons | Home, Power (screen off/on, hold = power menu), Volume up/down; the **ring/silent switch = Back** |
 | Screen off + brightness | brightness slider and auto screen-off |
@@ -39,9 +43,10 @@ keeps working.
 |---|---|
 | Cellular (calls, SMS, data) | no baseband support |
 | Camera, Bluetooth, microphone | no drivers |
-| Headphone jack detection | audio always goes to the speaker |
+| Headphone jack detection | plugging headphones in does not switch by itself: open the **Audio Output** app and tap Headphones / Speaker |
 | Boot animation | the screen stays black until the lock screen |
 | Games (WIP) | most 3D/GL games don't boot yet (black screen or close). MSAA requests are now refused so the GPU no longer locks up (Flappy Bird case); this fix is not yet tested on the phone |
+| Speed-up build | **not run on the phone yet**: the shipped Mesa library (`libgallium`) includes the 2026-12-14 CPU-saving work (per-draw caches, see docs/PERF-MESA-2026-12-14.md) and the new EGL library is built but untested. If the UI renders wrong, see TROUBLESHOOTING.md "Mesa CPU-saving caches" |
 | 1.2 GHz | not stable at stock voltage |
 
 ## What you need
@@ -144,9 +149,13 @@ partition (ext4), loads the GPU driver and switches to Android. Details: [DEVELO
 - **iDroid project** and **openiBoot**: the original iPhone/iPod Linux ports, and the reference for
   the NAND, audio, Wi-Fi and touch hardware.
 - **Peterdobby / touch4-idroid**: the iPod touch 4 Android port this work started from (its touch driver is used here).
-- **The1TrueJoe / powervr_sgx**: the open-source SGX driver stack (DRM kernel driver, Mesa gallium driver
-  and compiler, open microkernel) this port's GPU support is built on.
-- **linux-apple-n90**: the mainline Linux port to the Apple A4 / S5L8930 this kernel is forward-ported from.
+- **[The1TrueJoe / powervr_sgx](https://github.com/The1TrueJoe/powervr_sgx)**: the open-source PowerVR SGX
+  driver stack (DRM kernel driver, Mesa gallium driver and shader compiler, open GPU microkernel) this port's
+  GPU support is built on. Without it there would be no GPU acceleration here.
+- **[archeYR (Adam Słaboń) / linux, branch `apple-n90`](https://github.com/archeYR/linux/tree/apple-n90)**: the
+  mainline Linux port to the Apple A4 / S5L8930 (iPhone 4 GSM, n90) this kernel is forward-ported from
+  (commit `8e79d535`, 6.17-rc1), building on Joey Hewitt's and the iDroid project's earlier S5L8930 work.
+  archeYR's [openiBoot](https://github.com/archeYR/openiBoot) fork was also used during bring-up.
 - **Mesa**, **the Linux kernel**, **AOSP** (Android, wpa_supplicant_8 / hostap, system sounds),
   **BusyBox**, **Alpine Linux / musl**, **Legacy iOS Kit** (kloader), **p0sixspwn** (jailbreak).
 
