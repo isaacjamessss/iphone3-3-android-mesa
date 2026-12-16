@@ -4,7 +4,7 @@
  * the buffer must be one physically contiguous block of at least a 640x960 XRGB8888 frame (a CMA
  * dma-heap buffer); the CLCD's base register (0x89004044) is pointed at it and latched (0x8900404c = 1),
  * as the boot script does for the iBEC framebuffer. Replaces simpledrm's 2.4 MB copy a frame (DIRTYFB:
- * 19.6 ms average, trace 2026-12-14). The last two shown buffers stay mapped; closing the device puts
+ * 19.6 ms average, trace 2026-12-14). Up to 4 shown buffers stay mapped (reused, no per-flip cache clean); closing the device puts
  * the original framebuffer back.
  */
 #include <linux/dma-buf.h>
@@ -26,11 +26,22 @@ struct shown {
 	struct dma_buf *buf;
 	struct dma_buf_attachment *att;
 	struct sg_table *sgt;
+	dma_addr_t addr;
+	u64 used;
 };
 
+/*
+ * 2026-12-15: mapped buffers are kept (SurfaceFlinger cycles through 2-3 framebuffers). Mapping an
+ * attachment cleans the whole 2.4 MB frame from the CPU cache by MVA (v7_dma_clean_range): 35% of
+ * SurfaceFlinger's CPU, ~8% of the phone's, for a buffer only the GPU wrote. A cached entry holds its
+ * dma-buf reference, so the buffer can't be freed and reused under the same pointer while cached.
+ */
+#define NCACHE	4
 static void __iomem *clcd;
 static u32 orig_fb;
-static struct shown cur, prev;
+static struct shown cache[NCACHE];
+static struct dma_buf *cur, *prev;	/* scanned now / one flip ago: never evicted */
+static u64 tick;
 static DEFINE_MUTEX(lock);
 static struct miscdevice mdev;
 
@@ -44,24 +55,15 @@ static void shown_put(struct shown *s)
 	memset(s, 0, sizeof(*s));
 }
 
-static long t4flip_show(int fd)
+/* a new mapping of buf into slot e (empty) */
+static int shown_map(struct shown *e, struct dma_buf *buf)
 {
-	struct shown n = { };
-	dma_addr_t addr;
+	struct shown n = { .buf = buf };
 	int err;
 
-	n.buf = dma_buf_get(fd);
-	if (IS_ERR(n.buf))
-		return PTR_ERR(n.buf);
-	if (n.buf->size < FRAME_BYTES) {
-		err = -EINVAL;
-		goto put;
-	}
-	n.att = dma_buf_attach(n.buf, mdev.this_device);
-	if (IS_ERR(n.att)) {
-		err = PTR_ERR(n.att);
-		goto put;
-	}
+	n.att = dma_buf_attach(buf, mdev.this_device);
+	if (IS_ERR(n.att))
+		return PTR_ERR(n.att);
 	n.sgt = dma_buf_map_attachment_unlocked(n.att, DMA_TO_DEVICE);
 	if (IS_ERR(n.sgt)) {
 		err = PTR_ERR(n.sgt);
@@ -72,21 +74,65 @@ static long t4flip_show(int fd)
 		err = -EFAULT;
 		goto unmap;
 	}
-	addr = sg_dma_address(n.sgt->sgl);
-	mutex_lock(&lock);
-	writel((u32)addr, clcd + CLCD_FB);
-	writel(1, clcd + CLCD_LATCH);
-	shown_put(&prev);	/* two frames back: no longer scanned */
-	prev = cur;
-	cur = n;
-	mutex_unlock(&lock);
+	n.addr = sg_dma_address(n.sgt->sgl);
+	*e = n;
 	return 0;
 unmap:
 	dma_buf_unmap_attachment_unlocked(n.att, n.sgt, DMA_TO_DEVICE);
 detach:
-	dma_buf_detach(n.buf, n.att);
-put:
-	dma_buf_put(n.buf);
+	dma_buf_detach(buf, n.att);
+	return err;
+}
+
+static long t4flip_show(int fd)
+{
+	struct dma_buf *buf;
+	struct shown *e = NULL, *victim = NULL;
+	int err = 0, i;
+
+	buf = dma_buf_get(fd);
+	if (IS_ERR(buf))
+		return PTR_ERR(buf);
+	if (buf->size < FRAME_BYTES) {
+		dma_buf_put(buf);
+		return -EINVAL;
+	}
+	mutex_lock(&lock);
+	for (i = 0; i < NCACHE; i++) {
+		if (cache[i].buf == buf) {
+			e = &cache[i];
+			break;
+		}
+		if (cache[i].buf && (cache[i].buf == cur || cache[i].buf == prev))
+			continue;
+		if (!victim || !cache[i].buf || (victim->buf && cache[i].used < victim->used))
+			victim = &cache[i];
+	}
+	if (e) {
+		dma_buf_put(buf);	/* the cached entry holds its own reference */
+	} else {
+		if (!victim) {
+			err = -EBUSY;
+			dma_buf_put(buf);
+			goto out;
+		}
+		shown_put(victim);
+		err = shown_map(victim, buf);
+		if (err) {
+			dma_buf_put(buf);
+			goto out;
+		}
+		e = victim;
+	}
+	e->used = ++tick;
+	writel((u32)e->addr, clcd + CLCD_FB);
+	writel(1, clcd + CLCD_LATCH);
+	if (cur != buf) {
+		prev = cur;
+		cur = buf;
+	}
+out:
+	mutex_unlock(&lock);
 	return err;
 }
 
@@ -102,8 +148,9 @@ static int t4flip_release(struct inode *i, struct file *f)
 	mutex_lock(&lock);
 	writel(orig_fb, clcd + CLCD_FB);	/* back to the iBEC/simpledrm framebuffer */
 	writel(1, clcd + CLCD_LATCH);
-	shown_put(&prev);
-	shown_put(&cur);
+	for (int j = 0; j < NCACHE; j++)
+		shown_put(&cache[j]);
+	cur = prev = NULL;
 	mutex_unlock(&lock);
 	return 0;
 }

@@ -84,6 +84,28 @@ to do. Full guide: [WIFI.md](WIFI.md).
 The touch driver needs this phone's factory calibration, which `./install.sh boot-files` reads from iOS.
 Run that step again with the phone in iOS (unlocked). Touch starts a few seconds after the screen wakes.
 
+**Audio DMA** (if sound stutters or is silent after an update): the old CPU-fed driver is still in the module.
+Edit `/t4/audio/t4-audio-init.sh`: `insmod $D/snd-t4audio.ko` -> `insmod $D/snd-t4audio.ko dma=0`, reboot.
+`adb shell cat /dev/t4audio` shows the engine (`engine cdma`), underruns and DMA stalls.
+
+**zram** (192 MB compressed swap, lz4): `adb shell rm /t4/zram-on` (next boot). Needed for ART (below).
+
+**GPU completion poll** (2 ms; was 250 us, which cost ~20% CPU in games):
+`adb shell 'echo 250 > /sys/module/powervr_sgx/parameters/poll_us'` (live); permanent in `/init.t4.rc`.
+
+**UI defaults** (touch/lock/dial-pad sounds off, 0.5x animations): set once after the first boot by
+`/t4/t4-settings.sh`; change them in Settings. Each UI sound keeps the audio stream open for ~5 s.
+
+## Faster apps: ART (optional, KitKat's experimental runtime)
+
+Ahead-of-time compiled apps: status bar pull 14 -> 19 fps, home screen 32 -> 35 fps on the test phone.
+The first boot after switching compiles everything (~10-15 minutes, black/looping boot animation: leave it
+on USB power). Needs zram (on by default).
+```
+adb shell 'setprop persist.sys.dalvik.vm.lib libart.so; stop; start'    # on (restarts Android)
+adb shell 'setprop persist.sys.dalvik.vm.lib libdvm.so; stop; start'    # back to Dalvik
+```
+
 ## Sound
 
 Audio always plays on the speaker (no headphone detection). Volume keys work in every app. If there is

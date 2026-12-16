@@ -64,6 +64,8 @@ cp "$T/hw/audio.primary.samsungs5l8930.so" "$T/hw/audio.primary.default.so"
 cp "$T/hw/lights.samsungs5l8930.so" "$T/hw/lights.apple.so"
 cp "$T/hw/lights.samsungs5l8930.so" "$T/hw/lights.appleipodtouch4g.so"
 cp "$T/gralloc.samsungs5l8930.so" "$T/hw/gralloc.samsungs5l8930.so"
+# boot animation: the stock binary, started through /t4/bootanimation.sh with the logical-size shim (libt4bootfix.so)
+cp "$O/system/bin/bootanimation" "$T/bootanimation.bin"; chmod 0755 "$T/bootanimation.bin"
 # /t4/media-audio replaces /system/media/audio (KitKat's SDK image only has 2 camera sounds)
 if [ -n "$SNDDIR" ] && [ -d "$SNDDIR" ]; then
     cp -r "$SNDDIR" "$T/media-audio"

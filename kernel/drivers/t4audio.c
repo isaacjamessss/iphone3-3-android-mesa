@@ -37,6 +37,8 @@
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/dma-mapping.h>
+#include <linux/delay.h>
 #include <sound/core.h>
 #include <sound/pcm.h>
 #include <sound/initval.h>
@@ -49,10 +51,36 @@
 
 #define PMGR_GATE21_PA	0xBF101094		/* I2S0 clock gate (kernel idx 0x21): 0x200 off, 0x2FF on */
 
+/*
+ * CDMA engine (2026-12-15, from the iOS 5.1.1 AppleCDMA + AppleSamsungI2S kexts): the DT i2s0 dma-channels
+ * entry { 0x1a, 0x84500410, 0x40004, 4 } = CDMA channel 0x1a (registers at 0x87000000 + (0x1a << 12)),
+ * FIFO, burst 4 | width 4, request line 4. DCR = 0x80 | line << 16 | burst 0x20 | width 0x8 | to-device 2,
+ * size register 0, start CSR 0x19; I2S0 TXCOM 0xE (transmit + enable + DMA request). A circular chain of
+ * DSEGS descriptors over a coherent buffer plays forever; a slow timer reads the channel's current address
+ * and keeps dma_lead_us of audio written ahead (silence when there is none).
+ */
+#define CDMA_PA		0x87000000
+#define I2S0_DMA_CH	0x1a
+#define CDMA_DCR	0x000400aa
+#define DSEG_WORDS	512			/* 11.6 ms a descriptor */
+#define DSEGS		16
+#define DRING_WORDS	(DSEG_WORDS * DSEGS)	/* 186 ms; power of two */
+#define DRING_MASK	(DRING_WORDS - 1)
+
+static bool dma = true;
+module_param(dma, bool, 0444);
+MODULE_PARM_DESC(dma, "feed I2S0 by CDMA channel 0x1a (default 1); 0 = hrtimer PIO");
+static int dma_tick_us = 5000;
+module_param(dma_tick_us, int, 0644);
+MODULE_PARM_DESC(dma_tick_us, "CDMA mode: refill timer period in us (default 5000)");
+static int dma_lead_us = 30000;
+module_param(dma_lead_us, int, 0644);
+MODULE_PARM_DESC(dma_lead_us, "CDMA mode: audio kept written ahead of the DMA in us (default 30000)");
+
 #define RING_WORDS	32768			/* 0.74 s at 44.1 kHz; power of two */
 #define RING_MASK	(RING_WORDS - 1)
 
-static int period_us = 80;		/* user-tuned on ICS 2026-11-29 (150 us starved the FIFO) */
+static int period_us = 80;		/* user-tuned on ICS 2026-11-29 (150 us starved the FIFO); 2026-12-15: 200 us = +35% game fps but audibly scratchy -> reverted. Real fix = CDMA */
 module_param(period_us, int, 0644);
 MODULE_PARM_DESC(period_us, "FIFO refill timer period in us (default 80)");
 static int fifo_target = 15;		/* fill level; the status level field is 4 bits -> keep <= 15 */
@@ -80,6 +108,15 @@ static int owner;			/* OWN_* */
 static int misc_writers;
 static bool running;			/* hrtimer armed */
 static struct hrtimer t4a_timer;
+
+static void __iomem *cdma_glob, *cdma_ch;
+struct t4a_seg { u32 next, flags, addr, len, iv[4]; };
+static struct t4a_seg *dsegs;
+static u32 *dring;
+static dma_addr_t dsegs_pa, dring_pa;
+static unsigned int d_last;		/* channel position (word index) at the last tick */
+static unsigned int d_played, d_filled, d_data_end;	/* free-running word counters */
+static unsigned long st_dma_starts, st_dma_stalls;
 
 static u32 *ring;
 static unsigned int r_head, r_tail;	/* head: writer, tail: timer */
@@ -118,7 +155,133 @@ static inline u32 pack(u32 w)
 	return (w << 16) | (w >> 16);	/* LE frame (low half = L) -> FIFO word L << 16 | R */
 }
 
-static enum hrtimer_restart t4a_tick(struct hrtimer *t)
+
+/* ---- CDMA engine ---------------------------------------------------------------- */
+static unsigned int dma_hw_idx(void)
+{
+	u32 a = readl(cdma_ch + 0x10);		/* current data address */
+
+	if (a < dring_pa || a >= dring_pa + DRING_WORDS * 4)
+		return d_last;
+	return ((a - dring_pa) >> 2) & DRING_MASK;
+}
+
+/* the next real word for the DMA ring from the active front end; call with eng_lock held */
+static bool src_next(u32 *w, struct snd_pcm_substream **elapsed)
+{
+	if (owner == OWN_PCM && pcm_active && pcm_sub) {
+		struct snd_pcm_runtime *rt = pcm_sub->runtime;
+
+		*w = pack(((const u32 *)rt->dma_area)[pcm_pos]);
+		if (++pcm_pos >= rt->buffer_size)
+			pcm_pos = 0;
+		st_pcm_frames++;
+		if (++pcm_acc >= rt->period_size) {
+			pcm_acc = 0;
+			st_periods++;
+			*elapsed = pcm_sub;
+		}
+		return true;
+	}
+	if (owner == OWN_MISC && r_tail != r_head) {
+		*w = ring[r_tail & RING_MASK];
+		r_tail++;
+		st_frames++;
+		return true;
+	}
+	return false;
+}
+
+/* write ahead of the DMA up to the lead (never into the descriptor it is reading); eng_lock held */
+static void dma_fill(struct snd_pcm_substream **elapsed)
+{
+	unsigned int lead = clamp(dma_lead_us, 2000, 150000) * 441 / 10000;
+	unsigned int target = d_played + min(lead, (unsigned int)(DRING_WORDS - 2 * DSEG_WORDS));
+	u32 w;
+
+	while ((int)(target - d_filled) > 0) {
+		if (src_next(&w, elapsed))
+			d_data_end = d_filled + 1;
+		else
+			w = 0;			/* silence until data comes */
+		dring[d_filled & DRING_MASK] = w;
+		d_filled++;
+	}
+	wmb();
+}
+
+static void dma_stop_locked(void)
+{
+	int i;
+
+	writel(2, cdma_ch + 0x0);		/* abort */
+	for (i = 0; i < 100 && ((readl(cdma_ch + 0x0) >> 16) & 3) == 1; i++)
+		udelay(10);
+	writel(0xC, i2s + I2S_TXCOM);		/* back to plain TX (PIO idle state) */
+}
+
+static void dma_start_locked(void)
+{
+	struct snd_pcm_substream *elapsed = NULL;
+
+	d_last = 0;
+	d_played = d_filled = d_data_end = 0;
+	dma_fill(&elapsed);			/* (a period this early is reported on the first tick) */
+	if (!(readl(cdma_glob + 0x10) & BIT(I2S0_DMA_CH)))
+		writel(BIT(I2S0_DMA_CH), cdma_glob + 0x0);	/* clock the channel */
+	writel(2, cdma_ch + 0x0);
+	writel(CDMA_DCR, cdma_ch + 0x4);
+	writel(I2S0_PA + I2S_TXFIFO, cdma_ch + 0x8);
+	writel(dsegs_pa, cdma_ch + 0x14);
+	writel(0, cdma_ch + 0xc);
+	writel(0x19, cdma_ch + 0x0);		/* go (AppleCDMA) */
+	writel(0xE, i2s + I2S_TXCOM);		/* TX + DMA requests */
+	st_dma_starts++;
+}
+
+static enum hrtimer_restart t4a_dma_tick(struct hrtimer *t)
+{
+	struct snd_pcm_substream *elapsed = NULL;
+	unsigned long flags;
+	unsigned int idx, adv;
+	bool keep;
+
+	spin_lock_irqsave(&eng_lock, flags);
+	st_ticks++;
+	idx = dma_hw_idx();
+	adv = (idx - d_last) & DRING_MASK;
+	d_last = idx;
+	if (!adv && d_played != d_filled)
+		st_dma_stalls++;
+	d_played += adv;
+	if ((int)(d_filled - d_played) < 0) {	/* the DMA overtook us: it played stale words */
+		st_underruns++;
+		d_filled = d_played;
+	}
+	dma_fill(&elapsed);
+	if (owner == OWN_MISC && ring_used() < queue_cap() / 2)
+		wake_up_interruptible(&t4a_wq);
+	if (owner == OWN_PCM)
+		keep = pcm_active;
+	else
+		keep = owner == OWN_MISC && (r_tail != r_head || (int)(d_data_end - d_played) > 0);
+	if (!keep) {
+		dma_stop_locked();
+		running = false;
+		if (owner == OWN_MISC && !misc_writers)
+			owner = OWN_NONE;
+	}
+	spin_unlock_irqrestore(&eng_lock, flags);
+
+	if (elapsed)
+		snd_pcm_period_elapsed(elapsed);
+	if (!keep)
+		return HRTIMER_NORESTART;
+	hrtimer_forward_now(t, ns_to_ktime((u64)clamp(dma_tick_us, 1000, 20000) * 1000));
+	return HRTIMER_RESTART;
+}
+
+static enum hrtimer_restart t4a_pio_tick(struct hrtimer *t)
 {
 	struct snd_pcm_substream *elapsed = NULL;
 	u32 lvl = FIFO_LEVEL(readl(i2s + I2S_STATUS));
@@ -195,15 +358,28 @@ static enum hrtimer_restart t4a_tick(struct hrtimer *t)
 	return HRTIMER_RESTART;
 }
 
+static enum hrtimer_restart t4a_tick(struct hrtimer *t)
+{
+	if (dma && dring)
+		return t4a_dma_tick(t);
+	return t4a_pio_tick(t);
+}
+
 /* call with eng_lock held */
 static void t4a_kick_locked(void)
 {
-	if (!running) {
-		running = true;
-		writel(0xC, i2s + I2S_TXCOM);	/* TX running (as left by t4-audio-init) */
-		hrtimer_start(&t4a_timer, ns_to_ktime((u64)clamp(period_us, 20, 2000) * 1000),
+	if (running)
+		return;
+	running = true;
+	if (dma && dring) {
+		dma_start_locked();
+		hrtimer_start(&t4a_timer, ns_to_ktime((u64)clamp(dma_tick_us, 1000, 20000) * 1000),
 			      HRTIMER_MODE_REL);
+		return;
 	}
+	writel(0xC, i2s + I2S_TXCOM);	/* TX running (as left by t4-audio-init) */
+	hrtimer_start(&t4a_timer, ns_to_ktime((u64)clamp(period_us, 20, 2000) * 1000),
+		      HRTIMER_MODE_REL);
 }
 
 /* ---- /dev/t4audio ------------------------------------------------------------- */
@@ -280,16 +456,18 @@ static ssize_t t4a_write(struct file *f, const char __user *ubuf, size_t len, lo
 static ssize_t t4a_read(struct file *f, char __user *ubuf, size_t len, loff_t *off)
 {
 	static const char *const own[] = { "none", "misc", "pcm" };
-	char s[512];
+	char s[768];
 	int n = scnprintf(s, sizeof(s),
 		"frames %lu underruns %lu ticks %lu queued %u running %d period %dus target %d\n"
 		"starved %lu maxgap %lldus gaps <150us %lu <300 %lu <600 %lu <1ms %lu <5ms %lu >=5ms %lu\n"
-		"owner %s pcm_frames %lu periods %lu gate 0x%08x gate_refused %lu hres_ns %u max_queue %d\n",
+		"owner %s pcm_frames %lu periods %lu gate 0x%08x gate_refused %lu hres_ns %u max_queue %d\n"
+		"engine %s dma_starts %lu dma_stalls %lu played %u filled %u tick %dus lead %dus\n",
 		st_frames, st_underruns, st_ticks, ring_used(), running, period_us, fifo_target,
 		st_starved, (long long)div_s64(st_max_gap_ns, 1000), st_gap_hist[0], st_gap_hist[1],
 		st_gap_hist[2], st_gap_hist[3], st_gap_hist[4], st_gap_hist[5],
 		own[owner], st_pcm_frames, st_periods, readl(gate21), st_gate_refused,
-		hrtimer_resolution, max_queue);
+		hrtimer_resolution, max_queue, dma && dring ? "cdma" : "pio", st_dma_starts, st_dma_stalls,
+		d_played, d_filled, dma_tick_us, dma_lead_us);
 
 	return simple_read_from_buffer(ubuf, len, off, s, n);
 }
@@ -464,14 +642,42 @@ static int __init t4a_init(void)
 	ret = misc_register(&t4a_misc);
 	if (ret)
 		goto err;
+	if (dma) {
+		struct device *d = t4a_misc.this_device;
+		int i;
+
+		cdma_glob = ioremap(CDMA_PA, 0x20);
+		cdma_ch = ioremap(CDMA_PA + (I2S0_DMA_CH << 12), 0x40);
+		dma_coerce_mask_and_coherent(d, DMA_BIT_MASK(32));
+		dring = dma_alloc_coherent(d, DRING_WORDS * 4, &dring_pa, GFP_KERNEL);
+		dsegs = dma_alloc_coherent(d, sizeof(*dsegs) * DSEGS, &dsegs_pa, GFP_KERNEL);
+		if (!cdma_glob || !cdma_ch || !dring || !dsegs) {
+			pr_warn("t4audio: CDMA setup failed, hrtimer PIO\n");
+			if (dring)
+				dma_free_coherent(d, DRING_WORDS * 4, dring, dring_pa);
+			if (dsegs)
+				dma_free_coherent(d, sizeof(*dsegs) * DSEGS, dsegs, dsegs_pa);
+			dring = NULL;
+			dsegs = NULL;
+		} else {
+			for (i = 0; i < DSEGS; i++) {	/* circular: no LAST flag, the last points at the first */
+				dsegs[i].next = dsegs_pa + ((i + 1) % DSEGS) * sizeof(*dsegs);
+				dsegs[i].flags = 3;	/* enable | data */
+				dsegs[i].addr = dring_pa + i * DSEG_WORDS * 4;
+				dsegs[i].len = DSEG_WORDS * 4;
+			}
+			wmb();
+		}
+	}
 	if (alsa) {
 		int a = t4a_alsa_init();
 
 		if (a)
 			pr_warn("t4audio: ALSA card not registered (%d), /dev/t4audio only\n", a);
 	}
-	pr_info("t4audio: /dev/t4audio%s (hrtimer PIO %d us, target %d, timer resolution %u ns), gate21 0x%08x\n",
-		t4a_card ? " + ALSA card t4audio" : "", period_us, fifo_target,
+	pr_info("t4audio: /dev/t4audio%s, engine %s (CDMA ch 0x1a tick %d us lead %d us | PIO %d us, target %d, timer resolution %u ns), gate21 0x%08x\n",
+		t4a_card ? " + ALSA card t4audio" : "", dring ? "CDMA" : "hrtimer PIO", dma_tick_us, dma_lead_us,
+		period_us, fifo_target,
 		hrtimer_resolution, readl(gate21));
 	return 0;
 err:
@@ -486,6 +692,20 @@ err:
 static void __exit t4a_exit(void)
 {
 	/* no file or PCM can be open here (both hold a module reference) */
+	hrtimer_cancel(&t4a_timer);
+	if (dring) {
+		unsigned long flags;
+
+		spin_lock_irqsave(&eng_lock, flags);
+		dma_stop_locked();
+		spin_unlock_irqrestore(&eng_lock, flags);
+		dma_free_coherent(t4a_misc.this_device, DRING_WORDS * 4, dring, dring_pa);
+		dma_free_coherent(t4a_misc.this_device, sizeof(*dsegs) * DSEGS, dsegs, dsegs_pa);
+	}
+	if (cdma_ch)
+		iounmap(cdma_ch);
+	if (cdma_glob)
+		iounmap(cdma_glob);
 	misc_deregister(&t4a_misc);
 	hrtimer_cancel(&t4a_timer);
 	if (t4a_card)

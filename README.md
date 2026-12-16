@@ -27,9 +27,12 @@ keeps working.
 | Works | Notes |
 |---|---|
 | Android 4.4.2 KitKat from the NAND | system, apps and data on the phone's flash; everything you install stays |
-| GPU-rendered UI (slow) | open-source Mesa SGX535 driver, zero-copy compositing (SurfaceFlinger renders straight into the scanout buffer). Works, but laggy/choppy: still being optimized |
+| GPU-rendered UI | open-source Mesa SGX535 driver, zero-copy compositing (SurfaceFlinger renders straight into the scanout buffer). Home screen swipes ~32-35 fps, status bar pull ~19 fps (2026-12-15, [docs/PERF-2026-12-15.md](docs/PERF-2026-12-15.md)) |
 | Wi-Fi | brcmfmac (BCM4329) + AOSP wpa_supplicant_8: Settings > Wi-Fi, WPA/WPA2. Guide + check script: [WIFI.md](WIFI.md) |
-| Speaker + headphone audio | music, videos, ringtones, UI sounds. Pick the output with the **Audio Output** app |
+| Speaker + headphone audio | music, videos, ringtones. Played by **DMA** (CDMA channel 0x1a) since 2026-12-15: clean, and nearly no CPU. Pick the output with the **Audio Output** app |
+| Boot animation | KitKat's (or yours: `/data/local/bootanimation.zip`, 320x480 frames) |
+| Battery % | estimated from the battery voltage (PMU), charging shown on USB |
+| Games | Flappy Bird plays at ~33-39 fps (the game runs at ~0.6x speed: its logic is tied to 60 fps) |
 | Touch screen | with your phone's own factory calibration |
 | Buttons | Home, Power (screen off/on, hold = power menu), Volume up/down; the **ring/silent switch = Back** |
 | Screen off + brightness | brightness slider and auto screen-off |
@@ -44,9 +47,7 @@ keeps working.
 | Cellular (calls, SMS, data) | no baseband support |
 | Camera, Bluetooth, microphone | no drivers |
 | Headphone jack detection | plugging headphones in does not switch by itself: open the **Audio Output** app and tap Headphones / Speaker |
-| Boot animation | the screen stays black until the lock screen |
-| Games (WIP) | most 3D/GL games don't boot yet (black screen or close). MSAA requests are now refused so the GPU no longer locks up (Flappy Bird case); this fix is not yet tested on the phone |
-| Speed-up build | **not run on the phone yet**: the shipped Mesa library (`libgallium`) includes the 2026-12-14 CPU-saving work (per-draw caches, see docs/PERF-MESA-2026-12-14.md) and the new EGL library is built but untested. If the UI renders wrong, see TROUBLESHOOTING.md "Mesa CPU-saving caches" |
+| Most 3D games (WIP) | many 3D/GL games still don't start (black screen or close) |
 | 1.2 GHz | not stable at stock voltage |
 
 ## What you need

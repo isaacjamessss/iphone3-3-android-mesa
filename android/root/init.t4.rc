@@ -12,6 +12,13 @@ on early-init
     write /sys/module/t4nand/parameters/write_async 1
     # shared /sdcard (2026-12-14): FUSE (module) + KitKat sdcard daemon over /data/media (legacy layout)
     insmod /t4/fuse.ko
+    # battery (2026-12-15): power_supply before healthd scans; values from service t4-battery (PMU reads)
+    insmod /t4/t4battery.ko
+    # zram swap (2026-12-15, with ART): modules here, swap set up by service t4-zram (needs /t4/zram-on)
+    insmod /t4/zram/zsmalloc.ko
+    insmod /t4/zram/lz4_compress.ko
+    insmod /t4/zram/zstd_compress.ko
+    insmod /t4/zram/zram.ko
     # no software boot animation: it starved zygote and the NAND on 5.1 (2026-12-12)
     # boot animation re-enabled 2026-12-14 (user): /data/local/bootanimation.zip (Nexus S)
     # setprop debug.sf.nobootanimation 1
@@ -24,6 +31,7 @@ on early-init
     # zero-copy SurfaceFlinger (2026-12-13): Mesa with eglT4PbufferDmabuf + gralloc fb buffers = scanout dma-buf
     mount none /t4/libEGL_sgxmesa.so /system/lib/libEGL_sgxmesa.so bind
     mount none /t4/libgallium-26.2.5.so /system/lib/libgallium-26.2.5.so bind
+    mount none /t4/bootanimation.sh /system/bin/bootanimation bind
     # audio HAL (2026-12-14): /system/lib/hw = /t4/hw (stock hw + audio.primary), gralloc file bound on top
     mount none /t4/hw /system/lib/hw bind
     mount none /t4/media-audio /system/media/audio bind
@@ -49,6 +57,8 @@ on boot
     # 2026-12-14: no watermark boost / proactive compaction (kswapd reclaimed file cache during UI churn)
     write /proc/sys/vm/watermark_boost_factor 0
     write /proc/sys/vm/compaction_proactiveness 0
+    # GPU completion poll 250 -> 2000 us (2026-12-15): 98% of completions come by IRQ; the 250 us poll cost ~20% CPU in games
+    write /sys/module/powervr_sgx/parameters/poll_us 2000
     setprop ro.build.product t4
     setprop ro.product.device t4
     # adb over TCP on the USB network
@@ -154,3 +164,27 @@ service iprenew_wlan0 /system/bin/dhcpcd -n
     class main
     disabled
     oneshot
+
+# battery % + charging state from the PMU (2026-12-15)
+service t4-battery /t4ram/busybox sh /t4/t4-battery.sh
+    class core
+    user root
+    group root
+
+# zram lz4 192 MB swap (2026-12-15). Off: rm /t4/zram-on
+service t4-zram /t4ram/busybox sh /t4/t4-zram.sh
+    class core
+    oneshot
+    user root
+    group root
+
+# one-time UI defaults after the first full boot (2026-12-15): sounds off, 0.5x animations (/t4/t4-settings.sh)
+on property:sys.boot_completed=1
+    start t4-settings
+
+service t4-settings /t4ram/busybox sh /t4/t4-settings.sh
+    class late_start
+    disabled
+    oneshot
+    user root
+    group root

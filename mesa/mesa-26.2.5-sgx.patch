@@ -1,5 +1,6 @@
---- a/.clang-format-include
-+++ b/.clang-format-include
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/.clang-format-include b0/.clang-format-include
+--- a/.clang-format-include	2026-10-14 10:12:24.000000000 -0500
++++ b/.clang-format-include	2026-12-11 18:50:38.467629709 -0600
 @@ -13,3 +13,6 @@
  src/etnaviv/isa/**/*
  src/imagination/**/*
@@ -7,8 +8,9 @@
 +src/sgx/csbgen/**/*
 +src/sgx/isa/**/*
 +src/sgx/pds/**/*
---- a/docs/isaspec.rst
-+++ b/docs/isaspec.rst
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/docs/isaspec.rst b0/docs/isaspec.rst
+--- a/docs/isaspec.rst	2026-10-14 10:12:24.000000000 -0500
++++ b/docs/isaspec.rst	2026-12-11 18:50:38.469689253 -0600
 @@ -155,7 +155,10 @@
  elements, which can be referred to by the display template string, and/or
  expressions.  For example, this helps to deal with cases where other fields
@@ -32,8 +34,9 @@
  
  Expressions
  -----------
---- a/include/drm-uapi/powervr_sgx_drm.h
-+++ b/include/drm-uapi/powervr_sgx_drm.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/include/drm-uapi/powervr_sgx_drm.h b0/include/drm-uapi/powervr_sgx_drm.h
+--- a/include/drm-uapi/powervr_sgx_drm.h	1969-12-31 18:00:00.000000000 -0600
++++ b/include/drm-uapi/powervr_sgx_drm.h	2026-12-11 20:56:47.303604689 -0600
 @@ -0,0 +1,1188 @@
 +/* SPDX-License-Identifier: (GPL-2.0-only WITH Linux-syscall-note) OR MIT */
 +/* Copyright © 2026 Joseph Telaak */
@@ -1223,13 +1226,14 @@
 +#endif
 +
 +#endif /* POWERVR_SGX_DRM_H */
---- a/meson.build
-+++ b/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/meson.build b0/meson.build
+--- a/meson.build	2026-10-14 10:12:24.000000000 -0500
++++ b/meson.build	2026-12-12 22:54:19.429199756 -0600
 @@ -17,6 +17,11 @@
    ],
  )
  
-+# t4: bionic gaps below API 26 (KitKat = 19): mesa/android19/compat/t4compat.h, copied here by build-android.sh
++# t4: bionic API 22 compat (Android 5.1), see android22/compat
 +if host_machine.system() == 'android'
 +  add_project_arguments('-include', meson.project_source_root() / 't4compat.h', language : ['c', 'cpp'])
 +endif
@@ -1278,8 +1282,9 @@
  
    # Don't enforce the native platform if none of the undetectable platforms are enabled
    _undetectable_platforms_enabled = []
---- a/meson.options
-+++ b/meson.options
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/meson.options b0/meson.options
+--- a/meson.options	2026-10-14 10:12:24.000000000 -0500
++++ b/meson.options	2026-12-11 18:50:38.479312501 -0600
 @@ -12,7 +12,7 @@
    type : 'array',
    value : ['auto'],
@@ -1316,8 +1321,9 @@
    description : 'List of tools to build. (Note: `intel-ui` selects `intel`)',
  )
  
---- a/src/compiler/glsl/builtin_types.cpp
-+++ b/src/compiler/glsl/builtin_types.cpp
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/compiler/glsl/builtin_types.cpp b0/src/compiler/glsl/builtin_types.cpp
+--- a/src/compiler/glsl/builtin_types.cpp	2026-10-14 10:12:24.000000000 -0500
++++ b/src/compiler/glsl/builtin_types.cpp	2026-12-11 18:50:38.477217778 -0600
 @@ -311,6 +311,13 @@
        add_type(symbols, &glsl_type_builtin_sampler2DRectShadow);
     }
@@ -1332,8 +1338,9 @@
     if (state->EXT_gpu_shader4_enable) {
        add_type(symbols, &glsl_type_builtin_uint);
        add_type(symbols, &glsl_type_builtin_uvec2);
---- a/src/compiler/glsl/gl_nir_linker.c
-+++ b/src/compiler/glsl/gl_nir_linker.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/compiler/glsl/gl_nir_linker.c b0/src/compiler/glsl/gl_nir_linker.c
+--- a/src/compiler/glsl/gl_nir_linker.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/compiler/glsl/gl_nir_linker.c	2026-12-11 18:50:38.475014783 -0600
 @@ -1518,7 +1518,8 @@
     for (unsigned i = 0; i < num_shaders; i++)
        nir_lower_io_passes(shaders[i], true);
@@ -1344,8 +1351,9 @@
        return;
  
     nir_opt_varyings_bulk(shaders, num_shaders, spirv, max_uniform_comps,
---- a/src/compiler/isaspec/decode.py
-+++ b/src/compiler/isaspec/decode.py
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/compiler/isaspec/decode.py b0/src/compiler/isaspec/decode.py
+--- a/src/compiler/isaspec/decode.py	2026-10-14 10:12:24.000000000 -0500
++++ b/src/compiler/isaspec/decode.py	2026-12-11 18:50:38.469802044 -0600
 @@ -431,6 +431,7 @@
      args = parser.parse_args()
  
@@ -1354,8 +1362,9 @@
      s = State(isa)
  
      try:
---- a/src/compiler/isaspec/encode.py
-+++ b/src/compiler/isaspec/encode.py
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/compiler/isaspec/encode.py b0/src/compiler/isaspec/encode.py
+--- a/src/compiler/isaspec/encode.py	2026-10-14 10:12:24.000000000 -0500
++++ b/src/compiler/isaspec/encode.py	2026-12-11 18:50:38.469744929 -0600
 @@ -122,6 +122,10 @@
                  # the named field, we are done
                  if case.expr is None:
@@ -1387,8 +1396,9 @@
  
      def case_name(self, bitset, name):
         return bitset.encode.case_prefix + name.upper().replace('.', '_').replace('-', '_').replace('#', '')
---- a/src/compiler/isaspec/isa.py
-+++ b/src/compiler/isaspec/isa.py
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/compiler/isaspec/isa.py b0/src/compiler/isaspec/isa.py
+--- a/src/compiler/isaspec/isa.py	2026-10-14 10:12:24.000000000 -0500
++++ b/src/compiler/isaspec/isa.py	2026-12-11 18:50:38.469863764 -0600
 @@ -178,6 +178,14 @@
          if 'display' in xml.attrib:
              self.display = xml.attrib['display'].strip()
@@ -1437,8 +1447,9 @@
      # Returns all bitsets in the ISA, including all per-gen variants, in
      # (name, bitset) pairs.
      def all_bitsets(self):
---- a/src/compiler/nir/nir_shader_compiler_options.h
-+++ b/src/compiler/nir/nir_shader_compiler_options.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/compiler/nir/nir_shader_compiler_options.h b0/src/compiler/nir/nir_shader_compiler_options.h
+--- a/src/compiler/nir/nir_shader_compiler_options.h	2026-10-14 10:12:24.000000000 -0500
++++ b/src/compiler/nir/nir_shader_compiler_options.h	2026-12-11 18:50:38.475249639 -0600
 @@ -232,6 +232,15 @@
      */
     nir_io_compact_to_higher_16 = BITFIELD_BIT(13),
@@ -1455,8 +1466,9 @@
     /* Options affecting the GLSL compiler or Gallium are below. */
  
     /**
---- a/src/egl/drivers/dri2/egl_dri2.c
-+++ b/src/egl/drivers/dri2/egl_dri2.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/egl/drivers/dri2/egl_dri2.c b0/src/egl/drivers/dri2/egl_dri2.c
+--- a/src/egl/drivers/dri2/egl_dri2.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/egl/drivers/dri2/egl_dri2.c	2026-12-11 18:50:38.479425215 -0600
 @@ -848,6 +848,19 @@
     }
  
@@ -1496,8 +1508,9 @@
     default:
        UNREACHABLE("Platform teardown is not properly hooked.");
        break;
---- a/src/egl/drivers/dri2/egl_dri2.h
-+++ b/src/egl/drivers/dri2/egl_dri2.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/egl/drivers/dri2/egl_dri2.h b0/src/egl/drivers/dri2/egl_dri2.h
+--- a/src/egl/drivers/dri2/egl_dri2.h	2026-10-14 10:12:24.000000000 -0500
++++ b/src/egl/drivers/dri2/egl_dri2.h	2026-12-13 22:45:47.187003827 -0600
 @@ -388,6 +388,9 @@
     /* surfaceless and device */
     struct dri_image *front;
@@ -1526,8 +1539,9 @@
  EGLBoolean
  dri2_initialize_device(_EGLDisplay *disp);
  static inline void
---- a/src/egl/drivers/dri2/platform_fbdev.c
-+++ b/src/egl/drivers/dri2/platform_fbdev.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/egl/drivers/dri2/platform_fbdev.c b0/src/egl/drivers/dri2/platform_fbdev.c
+--- a/src/egl/drivers/dri2/platform_fbdev.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/egl/drivers/dri2/platform_fbdev.c	2026-12-11 19:03:57.000000000 -0600
 @@ -0,0 +1,566 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -2095,8 +2109,9 @@
 +   dri2_dpy->vtbl = &dri2_fbdev_display_vtbl;
 +   return EGL_TRUE;
 +}
---- a/src/egl/drivers/dri2/platform_surfaceless.c
-+++ b/src/egl/drivers/dri2/platform_surfaceless.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/egl/drivers/dri2/platform_surfaceless.c b0/src/egl/drivers/dri2/platform_surfaceless.c
+--- a/src/egl/drivers/dri2/platform_surfaceless.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/egl/drivers/dri2/platform_surfaceless.c	2026-12-14 22:03:55.091003379 -0600
 @@ -41,11 +41,145 @@
  #include "loader_dri_helper.h"
  #include "dri_util.h"
@@ -2269,7 +2284,7 @@
  }
  
  static int
-@@ -103,6 +249,17 @@
+@@ -103,6 +249,19 @@
        buffers->front = dri2_surf->front;
     }
  
@@ -2277,6 +2292,8 @@
 +    * no-alpha RGB888 configs GLSurfaceView and BootAnimation pick) asks for a BACK buffer only. Without one
 +    * Mesa rendered into a private buffer nobody displays (black screen, every glFlush deferred). The imported
 +    * window buffer is the only buffer such a surface has: hand it out as the back buffer too. */
++   /* any context that draws to BACK (GLES1 contexts always do, e.g. BootAnimation; double-buffered
++    * configs): the imported window buffer is the only buffer these surfaces have */
 +   if ((buffer_mask & __DRI_IMAGE_BUFFER_BACK) && dri2_surf->t4_imgs[0]) {
 +      if (!dri2_surf->front)
 +         dri2_surf->front = dri2_surf->t4_imgs[0];
@@ -2287,7 +2304,7 @@
     return 1;
  }
  
-@@ -125,6 +282,11 @@
+@@ -125,6 +284,11 @@
        return NULL;
     }
  
@@ -2299,7 +2316,7 @@
     if (!dri2_init_surface(&dri2_surf->base, disp, type, conf, attrib_list,
                            false, NULL))
        goto cleanup_surface;
-@@ -141,12 +303,30 @@
+@@ -141,12 +305,30 @@
     if (dri2_surf->visual == PIPE_FORMAT_NONE)
        goto cleanup_surface;
  
@@ -2331,7 +2348,7 @@
     free(dri2_surf);
     return NULL;
  }
-@@ -339,6 +519,51 @@
+@@ -339,6 +521,51 @@
     return true;
  }
  
@@ -2383,7 +2400,7 @@
  static bool
  surfaceless_probe_device_sw(_EGLDisplay *disp)
  {
-@@ -389,6 +614,8 @@
+@@ -389,6 +616,8 @@
      */
     driver_loaded = surfaceless_probe_device(disp, disp->Options.ForceSoftware,
                                              disp->Options.Zink);
@@ -2392,8 +2409,9 @@
     if (!driver_loaded && disp->Options.ForceSoftware) {
        _eglLog(_EGL_DEBUG, "Falling back to surfaceless swrast without DRM.");
        driver_loaded = surfaceless_probe_device_sw(disp);
---- a/src/egl/main/eglapi.c
-+++ b/src/egl/main/eglapi.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/egl/main/eglapi.c b0/src/egl/main/eglapi.c
+--- a/src/egl/main/eglapi.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/egl/main/eglapi.c	2026-12-11 18:50:38.479631952 -0600
 @@ -1040,7 +1040,8 @@
     _EGLSurface *surf = NULL;
     EGLSurface ret;
@@ -2404,8 +2422,9 @@
        RETURN_EGL_ERROR(disp, EGL_BAD_NATIVE_WINDOW, EGL_NO_SURFACE);
  
     if (disp && (disp->Platform == _EGL_PLATFORM_SURFACELESS ||
---- a/src/egl/main/egldevice.c
-+++ b/src/egl/main/egldevice.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/egl/main/egldevice.c b0/src/egl/main/egldevice.c
+--- a/src/egl/main/egldevice.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/egl/main/egldevice.c	2026-12-11 18:50:38.471185465 -0600
 @@ -38,6 +38,7 @@
  #include "egllog.h"
  #include "egltypedefs.h"
@@ -2433,8 +2452,9 @@
     for (int i = 0; i < num_devs; i++) {
        if (!(devices[i]->available_nodes & (1 << DRM_NODE_RENDER))) {
           drmFreeDevice(&devices[i]);
---- a/src/egl/main/egldisplay.c
-+++ b/src/egl/main/egldisplay.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/egl/main/egldisplay.c b0/src/egl/main/egldisplay.c
+--- a/src/egl/main/egldisplay.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/egl/main/egldisplay.c	2026-12-11 18:50:38.479728964 -0600
 @@ -84,6 +84,7 @@
     {_EGL_PLATFORM_SURFACELESS, "surfaceless"},
     {_EGL_PLATFORM_DEVICE, "device"},
@@ -2443,8 +2463,9 @@
  };
  
  /**
---- a/src/egl/main/egldisplay.h
-+++ b/src/egl/main/egldisplay.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/egl/main/egldisplay.h b0/src/egl/main/egldisplay.h
+--- a/src/egl/main/egldisplay.h	2026-10-14 10:12:24.000000000 -0500
++++ b/src/egl/main/egldisplay.h	2026-12-11 18:50:38.479768881 -0600
 @@ -55,6 +55,7 @@
     _EGL_PLATFORM_SURFACELESS,
     _EGL_PLATFORM_DEVICE,
@@ -2453,8 +2474,9 @@
  
     _EGL_NUM_PLATFORMS,
     _EGL_INVALID_PLATFORM = -1
---- a/src/egl/meson.build
-+++ b/src/egl/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/egl/meson.build b0/src/egl/meson.build
+--- a/src/egl/meson.build	2026-10-14 10:12:24.000000000 -0500
++++ b/src/egl/meson.build	2026-12-11 18:50:38.479802691 -0600
 @@ -104,6 +104,9 @@
      'drivers/dri2/platform_surfaceless.c',
    )
@@ -2465,8 +2487,9 @@
    if with_platform_x11
      files_egl += files('drivers/dri2/platform_x11.c')
      incs_for_egl += inc_loader_x11
---- a/src/gallium/auxiliary/pipe-loader/meson.build
-+++ b/src/gallium/auxiliary/pipe-loader/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/auxiliary/pipe-loader/meson.build b0/src/gallium/auxiliary/pipe-loader/meson.build
+--- a/src/gallium/auxiliary/pipe-loader/meson.build	2026-10-14 10:12:24.000000000 -0500
++++ b/src/gallium/auxiliary/pipe-loader/meson.build	2026-12-11 18:50:38.471224914 -0600
 @@ -45,6 +45,9 @@
  if with_gallium_ethosu
    renderonly_drivers_c_args += '-DGALLIUM_ETHOSU'
@@ -2477,8 +2500,9 @@
  if with_gallium_zink
    renderonly_drivers_c_args += '-DGALLIUM_ZINK'
  endif
---- a/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c
-+++ b/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c b0/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c
+--- a/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c	2026-12-11 18:50:38.471261047 -0600
 @@ -88,6 +88,7 @@
     &ethosu_driver_descriptor,
     &tegra_driver_descriptor,
@@ -2529,8 +2553,28 @@
  
     /* For platform display-only devices, we try to find a render-capable device
      * on the platform bus and that should be compatible with the display-only
---- a/src/gallium/auxiliary/target-helpers/drm_helper.h
-+++ b/src/gallium/auxiliary/target-helpers/drm_helper.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/auxiliary/renderonly/renderonly.c b0/src/gallium/auxiliary/renderonly/renderonly.c
+--- a/src/gallium/auxiliary/renderonly/renderonly.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/gallium/auxiliary/renderonly/renderonly.c	2026-12-15 18:19:20.171375152 -0600
+@@ -56,7 +56,14 @@
+       destroy_dumb.handle = scanout->handle;
+       scanout->handle = 0;
+       scanout->stride = 0;
+-      drmIoctl(ro->kms_fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy_dumb);
++      /* t4 (2026-12-15): GEM_CLOSE, not MODE_DESTROY_DUMB. A render node as
++       * kms_fd (EGL surfaceless on Android: SurfaceFlinger) refuses MODE
++       * ioctls (no DRM_RENDER_ALLOW), so every imported window buffer's
++       * handle stayed open with its pages pinned: ~3.5 MB a SystemUI restart,
++       * 150 MB+ over uptime. The kernel's destroy_dumb is a handle delete. */
++      if (drmIoctl(ro->kms_fd, DRM_IOCTL_GEM_CLOSE,
++                   &(struct drm_gem_close){.handle = destroy_dumb.handle}))
++         drmIoctl(ro->kms_fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy_dumb);
+    }
+ 
+    simple_mtx_unlock(&ro->bo_map_lock);
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/auxiliary/target-helpers/drm_helper.h b0/src/gallium/auxiliary/target-helpers/drm_helper.h
+--- a/src/gallium/auxiliary/target-helpers/drm_helper.h	2026-10-14 10:12:24.000000000 -0500
++++ b/src/gallium/auxiliary/target-helpers/drm_helper.h	2026-12-11 18:50:38.465872395 -0600
 @@ -414,6 +414,23 @@
  DRM_DRIVER_DESCRIPTOR_STUB(lima)
  #endif
@@ -2555,8 +2599,9 @@
  #ifdef GALLIUM_ZINK
  #include "zink/zink_public.h"
  
---- a/src/gallium/auxiliary/target-helpers/drm_helper_public.h
-+++ b/src/gallium/auxiliary/target-helpers/drm_helper_public.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/auxiliary/target-helpers/drm_helper_public.h b0/src/gallium/auxiliary/target-helpers/drm_helper_public.h
+--- a/src/gallium/auxiliary/target-helpers/drm_helper_public.h	2026-10-14 10:12:24.000000000 -0500
++++ b/src/gallium/auxiliary/target-helpers/drm_helper_public.h	2026-12-11 18:50:38.465904580 -0600
 @@ -26,6 +26,7 @@
  extern const struct drm_driver_descriptor ethosu_driver_descriptor;
  extern const struct drm_driver_descriptor tegra_driver_descriptor;
@@ -2565,8 +2610,9 @@
  extern const struct drm_driver_descriptor zink_driver_descriptor;
  extern const struct drm_driver_descriptor kmsro_driver_descriptor;
  
---- a/src/gallium/drivers/sgx/ci/deqp-sgx-sgx545-piglit.toml
-+++ b/src/gallium/drivers/sgx/ci/deqp-sgx-sgx545-piglit.toml
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/ci/deqp-sgx-sgx545-piglit.toml b0/src/gallium/drivers/sgx/ci/deqp-sgx-sgx545-piglit.toml
+--- a/src/gallium/drivers/sgx/ci/deqp-sgx-sgx545-piglit.toml	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/ci/deqp-sgx-sgx545-piglit.toml	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,8 @@
 +# piglit's gpu profile on an SGX545: the run sgx-piglit-fails.txt,
 +# sgx-piglit-flakes.txt and sgx-piglit-skips.txt were made from.
@@ -2576,8 +2622,9 @@
 +process_isolation = true
 +  [piglit.env]
 +  PIGLIT_NO_WINDOW = "1"
---- a/src/gallium/drivers/sgx/ci/deqp-sgx-sgx545.toml
-+++ b/src/gallium/drivers/sgx/ci/deqp-sgx-sgx545.toml
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/ci/deqp-sgx-sgx545.toml b0/src/gallium/drivers/sgx/ci/deqp-sgx-sgx545.toml
+--- a/src/gallium/drivers/sgx/ci/deqp-sgx-sgx545.toml	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/ci/deqp-sgx-sgx545.toml	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,14 @@
 +# dEQP-GLES2 on an SGX545 (Intel Atom CE5300, Cedarview): the run
 +# sgx-fails.txt, sgx-flakes.txt and sgx-skips.txt were made from
@@ -2593,8 +2640,9 @@
 +]
 +version_check = "GL ES 2.0.*git"
 +renderer_check = "SGX545"
---- a/src/gallium/drivers/sgx/ci/sgx-fails.txt
-+++ b/src/gallium/drivers/sgx/ci/sgx-fails.txt
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/ci/sgx-fails.txt b0/src/gallium/drivers/sgx/ci/sgx-fails.txt
+--- a/src/gallium/drivers/sgx/ci/sgx-fails.txt	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/ci/sgx-fails.txt	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,102 @@
 +# 2026-11-03: 17165 tests, Fail 150, Pass 16566, Skip 445, Warn 4
 +# dEQP-GLES2 (VK-GL-CTS 4.6.8.0) on the CE5310 board (CE5300 SGX545), pbuffer 256x256 rgba8888d24s8: one full pass on um-re 5886029 (drive-deqp.py), 0 wedges, 0 recoveries; flakes: sgx-flakes-seen.txt
@@ -2698,8 +2746,9 @@
 +# uniform vectors, but the link fails with "Too many fragment shader default uniform block
 +# components" (the 128 vec4 limit); skipped while there were 8 texture units
 +dEQP-GLES2.functional.uniform_api.random.23,Fail
---- a/src/gallium/drivers/sgx/ci/sgx-flakes.txt
-+++ b/src/gallium/drivers/sgx/ci/sgx-flakes.txt
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/ci/sgx-flakes.txt b0/src/gallium/drivers/sgx/ci/sgx-flakes.txt
+--- a/src/gallium/drivers/sgx/ci/sgx-flakes.txt	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/ci/sgx-flakes.txt	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,53 @@
 +# 2026-11-03: 17165 tests, Fail 150, Pass 16566, Skip 445, Warn 4
 +# dEQP-GLES2 (VK-GL-CTS 4.6.8.0) on the CE5310 board (CE5300 SGX545), pbuffer 256x256 rgba8888d24s8: one full pass on um-re 5886029 (drive-deqp.py), 0 wedges, 0 recoveries; flakes: sgx-flakes-seen.txt
@@ -2754,8 +2803,9 @@
 +dEQP-GLES2.functional.fbo.render.color.blend_npot_tex2d_rgb
 +dEQP-GLES2.functional.fbo.render.color.blend_npot_tex2d_rgba
 +dEQP-GLES2.functional.fbo.render.color.blend_npot_tex2d_rgba_depth_component16
---- a/src/gallium/drivers/sgx/ci/sgx-piglit-fails.txt
-+++ b/src/gallium/drivers/sgx/ci/sgx-piglit-fails.txt
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/ci/sgx-piglit-fails.txt b0/src/gallium/drivers/sgx/ci/sgx-piglit-fails.txt
+--- a/src/gallium/drivers/sgx/ci/sgx-piglit-fails.txt	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/ci/sgx-piglit-fails.txt	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,2422 @@
 +# 2026-11-03: 28515 tests, Crash 87, Fail 1729, Missing 437, Pass 4280, Skip 21978, Timeout 2, Warn 2
 +# piglit gpu profile on the CE5300 board; every test that didn't skip rerun on um-re c111b12 + the varyings driver (lib-pg17)
@@ -5179,25 +5229,29 @@
 +# GL 2.1 limits: no 3D textures (minmax reads GL_MAX_3D_TEXTURE_SIZE below 16); polygon stipple is not implemented
 +spec@!opengl 2.1@minmax,Fail
 +spec@!opengl 2.1@polygon-stipple-fs,Fail
---- a/src/gallium/drivers/sgx/ci/sgx-piglit-flakes.txt
-+++ b/src/gallium/drivers/sgx/ci/sgx-piglit-flakes.txt
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/ci/sgx-piglit-flakes.txt b0/src/gallium/drivers/sgx/ci/sgx-piglit-flakes.txt
+--- a/src/gallium/drivers/sgx/ci/sgx-piglit-flakes.txt	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/ci/sgx-piglit-flakes.txt	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,2 @@
 +# 2026-11-03: 28515 tests, Crash 87, Fail 1729, Missing 437, Pass 4280, Skip 21978, Timeout 2, Warn 2
 +# piglit gpu profile on the CE5300 board; every test that didn't skip rerun on um-re c111b12 + the varyings driver (lib-pg17)
---- a/src/gallium/drivers/sgx/ci/sgx-piglit-skips.txt
-+++ b/src/gallium/drivers/sgx/ci/sgx-piglit-skips.txt
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/ci/sgx-piglit-skips.txt b0/src/gallium/drivers/sgx/ci/sgx-piglit-skips.txt
+--- a/src/gallium/drivers/sgx/ci/sgx-piglit-skips.txt	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/ci/sgx-piglit-skips.txt	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,3 @@
 +# 2026-11-03: 28515 tests, Crash 87, Fail 1729, Missing 437, Pass 4280, Skip 21978, Timeout 2, Warn 2
 +# piglit gpu profile on the CE5300 board; every test that didn't skip rerun on um-re c111b12 + the varyings driver (lib-pg17)
 +# tests that wedged the GPU or the box (drive-deqp.py)
---- a/src/gallium/drivers/sgx/ci/sgx-skips.txt
-+++ b/src/gallium/drivers/sgx/ci/sgx-skips.txt
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/ci/sgx-skips.txt b0/src/gallium/drivers/sgx/ci/sgx-skips.txt
+--- a/src/gallium/drivers/sgx/ci/sgx-skips.txt	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/ci/sgx-skips.txt	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,3 @@
 +# 2026-11-03: 17165 tests, Fail 150, Pass 16566, Skip 445, Warn 4
 +# dEQP-GLES2 (VK-GL-CTS 4.6.8.0) on the CE5310 board (CE5300 SGX545), pbuffer 256x256 rgba8888d24s8: one full pass on um-re 5886029 (drive-deqp.py), 0 wedges, 0 recoveries; flakes: sgx-flakes-seen.txt
 +# tests that wedged the GPU or the box (drive-deqp.py)
---- a/src/gallium/drivers/sgx/.clang-format
-+++ b/src/gallium/drivers/sgx/.clang-format
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/.clang-format b0/src/gallium/drivers/sgx/.clang-format
+--- a/src/gallium/drivers/sgx/.clang-format	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/.clang-format	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,6 @@
 +BasedOnStyle: InheritParentConfig
 +DisableFormat: false
@@ -5205,8 +5259,9 @@
 +AlignConsecutiveBitFields: Consecutive
 +ColumnLimit: 80
 +BreakStringLiterals: false
---- a/src/gallium/drivers/sgx/meson.build
-+++ b/src/gallium/drivers/sgx/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/meson.build b0/src/gallium/drivers/sgx/meson.build
+--- a/src/gallium/drivers/sgx/meson.build	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/meson.build	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,34 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -5242,8 +5297,9 @@
 +  link_with : [libsgx, libsgxwinsys, libsgx_compiler, libsgx_core],
 +  dependencies : idep_nir,
 +)
---- a/src/gallium/drivers/sgx/sgx_context.c
-+++ b/src/gallium/drivers/sgx/sgx_context.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_context.c b0/src/gallium/drivers/sgx/sgx_context.c
+--- a/src/gallium/drivers/sgx/sgx_context.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_context.c	2026-12-14 21:01:02.299350117 -0600
 @@ -0,0 +1,446 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -5691,8 +5747,9 @@
 +   screen->base.fence_reference = sgx_fence_reference;
 +   screen->base.fence_finish = sgx_fence_finish;
 +}
---- a/src/gallium/drivers/sgx/sgx_context.h
-+++ b/src/gallium/drivers/sgx/sgx_context.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_context.h b0/src/gallium/drivers/sgx/sgx_context.h
+--- a/src/gallium/drivers/sgx/sgx_context.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_context.h	2026-12-14 12:20:26.758553967 -0600
 @@ -0,0 +1,483 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -6177,8 +6234,9 @@
 +void sgx_check_reset(struct sgx_context *ctx);
 +
 +#endif
---- a/src/gallium/drivers/sgx/sgx_draw.c
-+++ b/src/gallium/drivers/sgx/sgx_draw.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_draw.c b0/src/gallium/drivers/sgx/sgx_draw.c
+--- a/src/gallium/drivers/sgx/sgx_draw.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_draw.c	2026-12-14 19:38:26.682567786 -0600
 @@ -0,0 +1,2859 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -9039,8 +9097,9 @@
 +   ctx->base.draw_vbo = sgx_draw_vbo;
 +   ctx->base.clear = sgx_clear;
 +}
---- a/src/gallium/drivers/sgx/sgx_program.c
-+++ b/src/gallium/drivers/sgx/sgx_program.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_program.c b0/src/gallium/drivers/sgx/sgx_program.c
+--- a/src/gallium/drivers/sgx/sgx_program.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_program.c	2026-12-15 14:16:30.676445974 -0600
 @@ -0,0 +1,3402 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -12444,8 +12503,9 @@
 +   ctx->base.bind_fs_state = sgx_bind_fs_state;
 +   ctx->base.delete_fs_state = sgx_delete_shader_state;
 +}
---- a/src/gallium/drivers/sgx/sgx_program.h
-+++ b/src/gallium/drivers/sgx/sgx_program.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_program.h b0/src/gallium/drivers/sgx/sgx_program.h
+--- a/src/gallium/drivers/sgx/sgx_program.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_program.h	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,40 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -12487,8 +12547,9 @@
 +                                   struct sgx_pipe_shader *fs, bool lines);
 +
 +#endif
---- a/src/gallium/drivers/sgx/sgx_public.h
-+++ b/src/gallium/drivers/sgx/sgx_public.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_public.h b0/src/gallium/drivers/sgx/sgx_public.h
+--- a/src/gallium/drivers/sgx/sgx_public.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_public.h	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,15 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -12505,8 +12566,9 @@
 +sgx_drm_screen_create(int fd, const struct pipe_screen_config *config);
 +
 +#endif
---- a/src/gallium/drivers/sgx/sgx_resource.c
-+++ b/src/gallium/drivers/sgx/sgx_resource.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_resource.c b0/src/gallium/drivers/sgx/sgx_resource.c
+--- a/src/gallium/drivers/sgx/sgx_resource.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_resource.c	2026-12-14 20:47:15.349347270 -0600
 @@ -0,0 +1,1587 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -14095,8 +14157,9 @@
 +   ctx->base.clear_depth_stencil = sgx_clear_depth_stencil;
 +   ctx->base.clear_texture = u_default_clear_texture;
 +}
---- a/src/gallium/drivers/sgx/sgx_resource.h
-+++ b/src/gallium/drivers/sgx/sgx_resource.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_resource.h b0/src/gallium/drivers/sgx/sgx_resource.h
+--- a/src/gallium/drivers/sgx/sgx_resource.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_resource.h	2026-12-11 20:51:37.000000000 -0600
 @@ -0,0 +1,164 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -14262,8 +14325,9 @@
 +                       unsigned first, unsigned last, bool mips);
 +
 +#endif
---- a/src/gallium/drivers/sgx/sgx_screen.c
-+++ b/src/gallium/drivers/sgx/sgx_screen.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_screen.c b0/src/gallium/drivers/sgx/sgx_screen.c
+--- a/src/gallium/drivers/sgx/sgx_screen.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_screen.c	2026-12-14 12:23:39.120520330 -0600
 @@ -0,0 +1,639 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -14904,8 +14968,9 @@
 +   sgx_init_screen_caps(&screen->base);
 +   return &screen->base;
 +}
---- a/src/gallium/drivers/sgx/sgx_screen.h
-+++ b/src/gallium/drivers/sgx/sgx_screen.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_screen.h b0/src/gallium/drivers/sgx/sgx_screen.h
+--- a/src/gallium/drivers/sgx/sgx_screen.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_screen.h	2026-12-14 20:47:15.347024719 -0600
 @@ -0,0 +1,136 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -15043,8 +15108,9 @@
 +void sgx_fence_screen_init(struct sgx_screen *screen);
 +
 +#endif
---- a/src/gallium/drivers/sgx/sgx_state.c
-+++ b/src/gallium/drivers/sgx/sgx_state.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_state.c b0/src/gallium/drivers/sgx/sgx_state.c
+--- a/src/gallium/drivers/sgx/sgx_state.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_state.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,1441 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -16487,8 +16553,9 @@
 +   p->resource_copy_region = sgx_resource_copy_region;
 +   p->blit = sgx_blit;
 +}
---- a/src/gallium/drivers/sgx/sgx_texture.c
-+++ b/src/gallium/drivers/sgx/sgx_texture.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_texture.c b0/src/gallium/drivers/sgx/sgx_texture.c
+--- a/src/gallium/drivers/sgx/sgx_texture.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_texture.c	2026-12-14 19:38:26.682185236 -0600
 @@ -0,0 +1,1244 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -17734,8 +17801,9 @@
 +         t3.depth = u_minify(prsc->depth0, base) - 1;
 +   }
 +}
---- a/src/gallium/drivers/sgx/sgx_texture.h
-+++ b/src/gallium/drivers/sgx/sgx_texture.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/drivers/sgx/sgx_texture.h b0/src/gallium/drivers/sgx/sgx_texture.h
+--- a/src/gallium/drivers/sgx/sgx_texture.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/drivers/sgx/sgx_texture.h	2026-12-11 13:39:28.000000000 -0600
 @@ -0,0 +1,73 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -17810,8 +17878,9 @@
 +                   const struct pipe_sampler_state *sampler, uint32_t t[4]);
 +
 +#endif
---- a/src/gallium/meson.build
-+++ b/src/gallium/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/meson.build b0/src/gallium/meson.build
+--- a/src/gallium/meson.build	2026-10-14 10:12:24.000000000 -0500
++++ b/src/gallium/meson.build	2026-12-11 18:50:38.465928165 -0600
 @@ -184,6 +184,12 @@
  else
    driver_lima = declare_dependency()
@@ -17825,8 +17894,9 @@
  if with_gallium_rocket
    subdir('winsys/rocket/drm')
    subdir('drivers/rocket')
---- a/src/gallium/targets/dri/dri.sym.in
-+++ b/src/gallium/targets/dri/dri.sym.in
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/targets/dri/dri.sym.in b0/src/gallium/targets/dri/dri.sym.in
+--- a/src/gallium/targets/dri/dri.sym.in	2026-10-14 10:12:24.000000000 -0500
++++ b/src/gallium/targets/dri/dri.sym.in	2026-12-12 22:44:50.667258471 -0600
 @@ -6,8 +6,8 @@
                  _mesa_glapi_get_proc_offset;
                  _mesa_glapi_set_context;
@@ -17838,8 +17908,9 @@
  
  		ddebug_screen_create;
  		noop_screen_create;
---- a/src/gallium/targets/dri/meson.build
-+++ b/src/gallium/targets/dri/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/targets/dri/meson.build b0/src/gallium/targets/dri/meson.build
+--- a/src/gallium/targets/dri/meson.build	2026-10-14 10:12:24.000000000 -0500
++++ b/src/gallium/targets/dri/meson.build	2026-12-11 18:50:38.465954930 -0600
 @@ -61,7 +61,7 @@
      driver_kmsro, driver_v3d, driver_vc4, driver_freedreno, driver_etnaviv,
      driver_tegra, driver_i915, driver_svga, driver_virgl,
@@ -17849,8 +17920,9 @@
    ],
    install : true,
    name_suffix : libname_suffix,
---- a/src/gallium/targets/dril/dril_target.c
-+++ b/src/gallium/targets/dril/dril_target.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/targets/dril/dril_target.c b0/src/gallium/targets/dril/dril_target.c
+--- a/src/gallium/targets/dril/dril_target.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/gallium/targets/dril/dril_target.c	2026-12-11 18:50:38.471318631 -0600
 @@ -650,8 +650,10 @@
  DEFINE_LOADER_DRM_ENTRYPOINT(etnaviv)
  DEFINE_LOADER_DRM_ENTRYPOINT(tegra)
@@ -17875,8 +17947,9 @@
  DEFINE_LOADER_DRM_ENTRYPOINT(d3d12)
  DEFINE_LOADER_DRM_ENTRYPOINT(zink)
 +DEFINE_LOADER_DRM_ENTRYPOINT(sgx)
---- a/src/gallium/targets/dril/meson.build
-+++ b/src/gallium/targets/dril/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/targets/dril/meson.build b0/src/gallium/targets/dril/meson.build
+--- a/src/gallium/targets/dril/meson.build	2026-10-14 10:12:24.000000000 -0500
++++ b/src/gallium/targets/dril/meson.build	2026-12-11 18:50:38.471365383 -0600
 @@ -65,8 +65,10 @@
  foreach d : [[with_gallium_kmsro, [
                 'apple',
@@ -17904,8 +17977,9 @@
               [with_gallium_asahi, ['asahi']]]
    if d[0]
      foreach name : d[1]
---- a/src/gallium/winsys/kmsro/drm/kmsro_drm_winsys.c
-+++ b/src/gallium/winsys/kmsro/drm/kmsro_drm_winsys.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/winsys/kmsro/drm/kmsro_drm_winsys.c b0/src/gallium/winsys/kmsro/drm/kmsro_drm_winsys.c
+--- a/src/gallium/winsys/kmsro/drm/kmsro_drm_winsys.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/gallium/winsys/kmsro/drm/kmsro_drm_winsys.c	2026-12-11 18:50:38.471394409 -0600
 @@ -33,6 +33,7 @@
  #include "panfrost/drm/panfrost_drm_public.h"
  #include "lima/drm/lima_drm_public.h"
@@ -17930,8 +18004,9 @@
        }
  
        free(render_dev_name);
---- a/src/gallium/winsys/sgx/drm/.clang-format
-+++ b/src/gallium/winsys/sgx/drm/.clang-format
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/winsys/sgx/drm/.clang-format b0/src/gallium/winsys/sgx/drm/.clang-format
+--- a/src/gallium/winsys/sgx/drm/.clang-format	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/winsys/sgx/drm/.clang-format	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,6 @@
 +BasedOnStyle: InheritParentConfig
 +DisableFormat: false
@@ -17939,8 +18014,9 @@
 +AlignConsecutiveBitFields: Consecutive
 +ColumnLimit: 80
 +BreakStringLiterals: false
---- a/src/gallium/winsys/sgx/drm/meson.build
-+++ b/src/gallium/winsys/sgx/drm/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/winsys/sgx/drm/meson.build b0/src/gallium/winsys/sgx/drm/meson.build
+--- a/src/gallium/winsys/sgx/drm/meson.build	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/winsys/sgx/drm/meson.build	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,56 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -17998,8 +18074,9 @@
 +  build_by_default : false,
 +  install : false,
 +)
---- a/src/gallium/winsys/sgx/drm/sgx_drm_public.h
-+++ b/src/gallium/winsys/sgx/drm/sgx_drm_public.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/winsys/sgx/drm/sgx_drm_public.h b0/src/gallium/winsys/sgx/drm/sgx_drm_public.h
+--- a/src/gallium/winsys/sgx/drm/sgx_drm_public.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/winsys/sgx/drm/sgx_drm_public.h	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,18 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -18019,8 +18096,9 @@
 +                                 const struct pipe_screen_config *config);
 +
 +#endif
---- a/src/gallium/winsys/sgx/drm/sgx_drm_winsys.c
-+++ b/src/gallium/winsys/sgx/drm/sgx_drm_winsys.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/winsys/sgx/drm/sgx_drm_winsys.c b0/src/gallium/winsys/sgx/drm/sgx_drm_winsys.c
+--- a/src/gallium/winsys/sgx/drm/sgx_drm_winsys.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/winsys/sgx/drm/sgx_drm_winsys.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,35 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -18057,8 +18135,9 @@
 +   return u_pipe_screen_lookup_or_create(os_dupfd_cloexec(fd), config, ro,
 +                                         create_screen);
 +}
---- a/src/gallium/winsys/sgx/drm/sgx_frame.c
-+++ b/src/gallium/winsys/sgx/drm/sgx_frame.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/winsys/sgx/drm/sgx_frame.c b0/src/gallium/winsys/sgx/drm/sgx_frame.c
+--- a/src/gallium/winsys/sgx/drm/sgx_frame.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/winsys/sgx/drm/sgx_frame.c	2026-12-14 19:48:38.785088480 -0600
 @@ -0,0 +1,4267 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -22327,8 +22406,9 @@
 +      c->gpu_indices = c->gpu_verts = 0;
 +   }
 +}
---- a/src/gallium/winsys/sgx/drm/sgx_frame.h
-+++ b/src/gallium/winsys/sgx/drm/sgx_frame.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/winsys/sgx/drm/sgx_frame.h b0/src/gallium/winsys/sgx/drm/sgx_frame.h
+--- a/src/gallium/winsys/sgx/drm/sgx_frame.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/winsys/sgx/drm/sgx_frame.h	2026-12-14 19:48:29.040487786 -0600
 @@ -0,0 +1,377 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -22707,8 +22787,9 @@
 +#endif
 +
 +#endif
---- a/src/gallium/winsys/sgx/drm/sgx_frame_test.c
-+++ b/src/gallium/winsys/sgx/drm/sgx_frame_test.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/winsys/sgx/drm/sgx_frame_test.c b0/src/gallium/winsys/sgx/drm/sgx_frame_test.c
+--- a/src/gallium/winsys/sgx/drm/sgx_frame_test.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/winsys/sgx/drm/sgx_frame_test.c	2026-12-11 11:47:57.000000000 -0600
 @@ -0,0 +1,206 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -22916,8 +22997,9 @@
 +   sgxws_dev_destroy(dev);
 +   return bad ? 1 : 0;
 +}
---- a/src/gallium/winsys/sgx/drm/sgx_hwt.c
-+++ b/src/gallium/winsys/sgx/drm/sgx_hwt.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/winsys/sgx/drm/sgx_hwt.c b0/src/gallium/winsys/sgx/drm/sgx_hwt.c
+--- a/src/gallium/winsys/sgx/drm/sgx_hwt.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/winsys/sgx/drm/sgx_hwt.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,324 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -23243,8 +23325,9 @@
 +   sgxws_dev_destroy(dev);
 +   return status;
 +}
---- a/src/gallium/winsys/sgx/drm/sgx_opt.h
-+++ b/src/gallium/winsys/sgx/drm/sgx_opt.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/winsys/sgx/drm/sgx_opt.h b0/src/gallium/winsys/sgx/drm/sgx_opt.h
+--- a/src/gallium/winsys/sgx/drm/sgx_opt.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/winsys/sgx/drm/sgx_opt.h	2026-12-14 19:47:14.995643491 -0600
 @@ -0,0 +1,105 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -23351,8 +23434,9 @@
 +   })
 +
 +#endif
---- a/src/gallium/winsys/sgx/drm/sgx_powervr_sgx.c
-+++ b/src/gallium/winsys/sgx/drm/sgx_powervr_sgx.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/winsys/sgx/drm/sgx_powervr_sgx.c b0/src/gallium/winsys/sgx/drm/sgx_powervr_sgx.c
+--- a/src/gallium/winsys/sgx/drm/sgx_powervr_sgx.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/winsys/sgx/drm/sgx_powervr_sgx.c	2026-12-14 19:40:33.632255662 -0600
 @@ -0,0 +1,1421 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -24775,8 +24859,9 @@
 +   free(dd);
 +   return e;
 +}
---- a/src/gallium/winsys/sgx/drm/sgxws.h
-+++ b/src/gallium/winsys/sgx/drm/sgxws.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/gallium/winsys/sgx/drm/sgxws.h b0/src/gallium/winsys/sgx/drm/sgxws.h
+--- a/src/gallium/winsys/sgx/drm/sgxws.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/gallium/winsys/sgx/drm/sgxws.h	2026-12-14 19:43:30.049247834 -0600
 @@ -0,0 +1,567 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -25345,8 +25430,9 @@
 +#endif
 +
 +#endif
---- a/src/imagination/csbgen/meson.build
-+++ b/src/imagination/csbgen/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/imagination/csbgen/meson.build b0/src/imagination/csbgen/meson.build
+--- a/src/imagination/csbgen/meson.build	2026-10-14 10:12:24.000000000 -0500
++++ b/src/imagination/csbgen/meson.build	2026-12-11 18:50:38.467879791 -0600
 @@ -1,6 +1,8 @@
  # Copyright © 2022 Imagination Technologies Ltd.
  # SPDX-License-Identifier: MIT
@@ -25356,8 +25442,9 @@
  pvr_xml_pack = []
  subdir('rogue')
  subdir('volcanic')
---- a/src/imagination/meson.build
-+++ b/src/imagination/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/imagination/meson.build b0/src/imagination/meson.build
+--- a/src/imagination/meson.build	2026-10-14 10:12:24.000000000 -0500
++++ b/src/imagination/meson.build	2026-12-11 18:50:38.467899959 -0600
 @@ -11,9 +11,10 @@
    'include',
  ])
@@ -25370,8 +25457,9 @@
    subdir('pco')
  endif
  
---- a/src/loader/loader.c
-+++ b/src/loader/loader.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/loader/loader.c b0/src/loader/loader.c
+--- a/src/loader/loader.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/loader/loader.c	2026-12-11 18:50:38.482237275 -0600
 @@ -26,6 +26,7 @@
   *    Rob Clark <robclark@freedesktop.org>
   */
@@ -25901,8 +25989,9 @@
  }
  #endif /* __linux__ */
  
---- a/src/loader/loader.h
-+++ b/src/loader/loader.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/loader/loader.h b0/src/loader/loader.h
+--- a/src/loader/loader.h	2026-10-14 10:12:24.000000000 -0500
++++ b/src/loader/loader.h	2026-12-11 18:50:38.482357514 -0600
 @@ -54,6 +54,51 @@
                                           unsigned int *n_devices);
  
@@ -25955,8 +26044,9 @@
  loader_is_device_render_capable(int fd);
  
  char *
---- a/src/loader/meson.build
-+++ b/src/loader/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/loader/meson.build b0/src/loader/meson.build
+--- a/src/loader/meson.build	2026-10-14 10:12:24.000000000 -0500
++++ b/src/loader/meson.build	2026-12-11 18:50:38.471558205 -0600
 @@ -46,3 +46,28 @@
    dependencies : [idep_mesautil, dep_libdrm, dep_thread, dep_xcb, dep_xcb_xrandr],
    build_by_default : false,
@@ -25986,8 +26076,9 @@
 +    suite : ['loader'],
 +  )
 +endif
---- a/src/loader/pci_id_driver_map.h
-+++ b/src/loader/pci_id_driver_map.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/loader/pci_id_driver_map.h b0/src/loader/pci_id_driver_map.h
+--- a/src/loader/pci_id_driver_map.h	2026-10-14 10:12:24.000000000 -0500
++++ b/src/loader/pci_id_driver_map.h	2026-12-11 18:50:38.466034577 -0600
 @@ -46,6 +46,7 @@
  
  bool amd_predicate(int fd, const char *driver);
@@ -26004,8 +26095,9 @@
     { 0x8086, "i915", i915_chip_ids, ARRAY_SIZE(i915_chip_ids) },
     { 0x8086, "crocus", crocus_chip_ids, ARRAY_SIZE(crocus_chip_ids) },
     { 0x8086, "iris", NULL, -1, iris_predicate },
---- a/src/loader/tests/cedarview_sysfs_test.c
-+++ b/src/loader/tests/cedarview_sysfs_test.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/loader/tests/cedarview_sysfs_test.c b0/src/loader/tests/cedarview_sysfs_test.c
+--- a/src/loader/tests/cedarview_sysfs_test.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/loader/tests/cedarview_sysfs_test.c	2026-12-11 18:50:38.482396740 -0600
 @@ -0,0 +1,226 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -26233,8 +26325,9 @@
 +      printf("cedarview sysfs: all passed\n");
 +   return failures != 0;
 +}
---- a/src/loader/tests/child_render_node_test.c
-+++ b/src/loader/tests/child_render_node_test.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/loader/tests/child_render_node_test.c b0/src/loader/tests/child_render_node_test.c
+--- a/src/loader/tests/child_render_node_test.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/loader/tests/child_render_node_test.c	2026-12-11 18:50:38.471645272 -0600
 @@ -0,0 +1,163 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -26399,8 +26492,9 @@
 +             "loader_find_sibling_render_node: all passed\n");
 +   return failures != 0;
 +}
---- a/src/mesa/main/texparam.c
-+++ b/src/mesa/main/texparam.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/mesa/main/texparam.c b0/src/mesa/main/texparam.c
+--- a/src/mesa/main/texparam.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/mesa/main/texparam.c	2026-12-11 18:50:38.473981909 -0600
 @@ -264,6 +264,16 @@
   * Set an integer-valued texture parameter
   * \return GL_TRUE if legal AND the value changed, GL_FALSE otherwise
@@ -26438,8 +26532,25 @@
           flush(ctx);
           for (GLuint comp = 0; comp < 4; comp++) {
              const GLint swz = comp_to_swizzle(params[comp]);
---- a/src/mesa/state_tracker/st_context.c
-+++ b/src/mesa/state_tracker/st_context.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/mesa/state_tracker/st_cb_drawtex.c b0/src/mesa/state_tracker/st_cb_drawtex.c
+--- a/src/mesa/state_tracker/st_cb_drawtex.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/mesa/state_tracker/st_cb_drawtex.c	2026-12-15 14:16:30.675978190 -0600
+@@ -234,8 +234,10 @@
+             SET_ATTRIB(2, tex_attr, s1, t1, 0.0f, 1.0f);  /* upper right */
+             SET_ATTRIB(3, tex_attr, s0, t1, 0.0f, 1.0f);  /* upper left */
+ 
+-            slots[tex_attr] = st->screen->caps.tgsi_texcoord ?
+-               VARYING_SLOT_TEX0 : VARYING_SLOT_VAR0;
++            /* t4 (2026-12-15): TEX0+i, the slot the fixed-function fragment shader reads (sgx maps the
++             * legacy TEXn itself); VAR0 never matched it, so glDrawTex sampled texel (0,0) (black
++             * BootAnimation) */
++            slots[tex_attr] = VARYING_SLOT_TEX0 + i;
+ 
+             tex_attr++;
+          }
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/mesa/state_tracker/st_context.c b0/src/mesa/state_tracker/st_context.c
+--- a/src/mesa/state_tracker/st_context.c	2026-10-14 10:12:24.000000000 -0500
++++ b/src/mesa/state_tracker/st_context.c	2026-12-11 18:50:38.478491479 -0600
 @@ -417,6 +417,9 @@
     if (!st->screen->caps.clip_planes) {
        ST_SET_STATE3(f->NewClipPlaneEnable, ST_NEW_VS_STATE, ST_NEW_GS_STATE,
@@ -26450,8 +26561,9 @@
     }
  
     if (!st->screen->caps.gl_clamp) {
---- a/src/meson.build
-+++ b/src/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/meson.build b0/src/meson.build
+--- a/src/meson.build	2026-10-14 10:12:24.000000000 -0500
++++ b/src/meson.build	2026-12-11 18:50:38.476610416 -0600
 @@ -95,7 +95,7 @@
  if with_gallium_freedreno or with_freedreno_vk or with_tools.contains('freedreno')
    subdir('freedreno')
@@ -26471,8 +26583,9 @@
  if with_microsoft_clc or with_gallium_d3d12 or with_spirv_to_dxil or with_microsoft_vk
    subdir('microsoft')
  endif
---- a/src/sgx/.clang-format
-+++ b/src/sgx/.clang-format
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/.clang-format b0/src/sgx/.clang-format
+--- a/src/sgx/.clang-format	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/.clang-format	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,6 @@
 +BasedOnStyle: InheritParentConfig
 +DisableFormat: false
@@ -26480,8 +26593,9 @@
 +AlignConsecutiveBitFields: Consecutive
 +ColumnLimit: 80
 +BreakStringLiterals: false
---- a/src/sgx/common/meson.build
-+++ b/src/sgx/common/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/common/meson.build b0/src/sgx/common/meson.build
+--- a/src/sgx/common/meson.build	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/common/meson.build	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,15 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -26498,8 +26612,9 @@
 +  include_directories : include_directories('.'),
 +  link_with : libsgx_core,
 +)
---- a/src/sgx/common/sgx_core.c
-+++ b/src/sgx/common/sgx_core.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/common/sgx_core.c b0/src/sgx/common/sgx_core.c
+--- a/src/sgx/common/sgx_core.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/common/sgx_core.c	2026-12-11 13:42:19.000000000 -0600
 @@ -0,0 +1,118 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -26619,8 +26734,9 @@
 +   }
 +   return NULL;
 +}
---- a/src/sgx/common/sgx_core.h
-+++ b/src/sgx/common/sgx_core.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/common/sgx_core.h b0/src/sgx/common/sgx_core.h
+--- a/src/sgx/common/sgx_core.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/common/sgx_core.h	2026-12-11 11:35:50.000000000 -0600
 @@ -0,0 +1,92 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -26714,8 +26830,9 @@
 +const struct sgx_core *sgx_core_lookup(uint32_t core_id, uint32_t core_revision);
 +
 +#endif
---- a/src/sgx/compiler/meson.build
-+++ b/src/sgx/compiler/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/meson.build b0/src/sgx/compiler/meson.build
+--- a/src/sgx/compiler/meson.build	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/meson.build	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,36 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -26753,8 +26870,9 @@
 +    protocol : 'gtest',
 +  )
 +endif
---- a/src/sgx/compiler/README.md
-+++ b/src/sgx/compiler/README.md
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/README.md b0/src/sgx/compiler/README.md
+--- a/src/sgx/compiler/README.md	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/README.md	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,102 @@
 +# SGX545 shader compiler
 +
@@ -26858,8 +26976,9 @@
 +`tests/sgx_compile_test.cpp` builds each case with `nir_builder` (47 cases:
 +selection, F16 and C10, textures, discard and phases, constants in memory,
 +helper instances, branches).
---- a/src/sgx/compiler/sgx_compile.c
-+++ b/src/sgx/compiler/sgx_compile.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/sgx_compile.c b0/src/sgx/compiler/sgx_compile.c
+--- a/src/sgx/compiler/sgx_compile.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/sgx_compile.c	2026-12-11 19:18:59.000000000 -0600
 @@ -0,0 +1,8073 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -34934,8 +35053,9 @@
 +   free(s->log);
 +   memset(s, 0, sizeof(*s));
 +}
---- a/src/sgx/compiler/sgx_compiler.h
-+++ b/src/sgx/compiler/sgx_compiler.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/sgx_compiler.h b0/src/sgx/compiler/sgx_compiler.h
+--- a/src/sgx/compiler/sgx_compiler.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/sgx_compiler.h	2026-12-11 14:10:36.000000000 -0600
 @@ -0,0 +1,405 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -35342,8 +35462,9 @@
 +#endif
 +
 +#endif
---- a/src/sgx/compiler/sgx_fixed.c
-+++ b/src/sgx/compiler/sgx_fixed.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/sgx_fixed.c b0/src/sgx/compiler/sgx_fixed.c
+--- a/src/sgx/compiler/sgx_fixed.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/sgx_fixed.c	2026-12-11 11:41:50.000000000 -0600
 @@ -0,0 +1,332 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -35677,8 +35798,9 @@
 +   }
 +   return true;
 +}
---- a/src/sgx/compiler/sgx_fixed.h
-+++ b/src/sgx/compiler/sgx_fixed.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/sgx_fixed.h b0/src/sgx/compiler/sgx_fixed.h
+--- a/src/sgx/compiler/sgx_fixed.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/sgx_fixed.h	2026-12-11 11:41:50.000000000 -0600
 @@ -0,0 +1,53 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -35733,8 +35855,9 @@
 +#endif
 +
 +#endif
---- a/src/sgx/compiler/sgx_forms.c
-+++ b/src/sgx/compiler/sgx_forms.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/sgx_forms.c b0/src/sgx/compiler/sgx_forms.c
+--- a/src/sgx/compiler/sgx_forms.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/sgx_forms.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,387 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -36123,8 +36246,9 @@
 +      break;
 +   }
 +}
---- a/src/sgx/compiler/sgx_forms.h
-+++ b/src/sgx/compiler/sgx_forms.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/sgx_forms.h b0/src/sgx/compiler/sgx_forms.h
+--- a/src/sgx/compiler/sgx_forms.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/sgx_forms.h	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,203 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -36329,8 +36453,9 @@
 +                  const struct sgx_isa_src *o);
 +
 +#endif
---- a/src/sgx/compiler/sgx_nir.c
-+++ b/src/sgx/compiler/sgx_nir.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/sgx_nir.c b0/src/sgx/compiler/sgx_nir.c
+--- a/src/sgx/compiler/sgx_nir.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/sgx_nir.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,2750 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -39082,8 +39207,9 @@
 +   NIR_PASS(_, s, nir_legacy_trivialize, true);
 +   nir_index_ssa_defs(nir_shader_get_entrypoint(s));
 +}
---- a/src/sgx/compiler/sgx_priv.h
-+++ b/src/sgx/compiler/sgx_priv.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/sgx_priv.h b0/src/sgx/compiler/sgx_priv.h
+--- a/src/sgx/compiler/sgx_priv.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/sgx_priv.h	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,333 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -39418,8 +39544,9 @@
 +}
 +
 +#endif
---- a/src/sgx/compiler/sgx_program.c
-+++ b/src/sgx/compiler/sgx_program.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/sgx_program.c b0/src/sgx/compiler/sgx_program.c
+--- a/src/sgx/compiler/sgx_program.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/sgx_program.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,308 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -39729,8 +39856,9 @@
 +   util_dynarray_fini(&blocks);
 +   return -1;
 +}
---- a/src/sgx/compiler/tests/sgx_compile_test.cpp
-+++ b/src/sgx/compiler/tests/sgx_compile_test.cpp
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/tests/sgx_compile_test.cpp b0/src/sgx/compiler/tests/sgx_compile_test.cpp
+--- a/src/sgx/compiler/tests/sgx_compile_test.cpp	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/tests/sgx_compile_test.cpp	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,2721 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -42453,8 +42581,9 @@
 +}
 +
 +} /* namespace */
---- a/src/sgx/compiler/tests/sgx_fixed_golden.h
-+++ b/src/sgx/compiler/tests/sgx_fixed_golden.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/compiler/tests/sgx_fixed_golden.h b0/src/sgx/compiler/tests/sgx_fixed_golden.h
+--- a/src/sgx/compiler/tests/sgx_fixed_golden.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/compiler/tests/sgx_fixed_golden.h	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,341 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -42797,8 +42926,9 @@
 +    }, 0, {}},
 +};
 +/* clang-format on */
---- a/src/sgx/csbgen/meson.build
-+++ b/src/sgx/csbgen/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/csbgen/meson.build b0/src/sgx/csbgen/meson.build
+--- a/src/sgx/csbgen/meson.build	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/csbgen/meson.build	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,34 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -42834,8 +42964,9 @@
 +if with_tests
 +  subdir('tests')
 +endif
---- a/src/sgx/csbgen/pbe.xml
-+++ b/src/sgx/csbgen/pbe.xml
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/csbgen/pbe.xml b0/src/sgx/csbgen/pbe.xml
+--- a/src/sgx/csbgen/pbe.xml	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/csbgen/pbe.xml	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,55 @@
 +<?xml version="1.0" ?>
 +
@@ -42892,8 +43023,9 @@
 +  </struct>
 +
 +</csbgen>
---- a/src/sgx/csbgen/README.md
-+++ b/src/sgx/csbgen/README.md
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/csbgen/README.md b0/src/sgx/csbgen/README.md
+--- a/src/sgx/csbgen/README.md	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/csbgen/README.md	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,47 @@
 +# SGX545 TA/3D state words (csbgen)
 +
@@ -42942,8 +43074,9 @@
 +## Tests
 +
 +`meson test --suite sgx` runs `sgx_csb` (with `-Dbuild-tests=true`).
---- a/src/sgx/csbgen/sgx_csb.h
-+++ b/src/sgx/csbgen/sgx_csb.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/csbgen/sgx_csb.h b0/src/sgx/csbgen/sgx_csb.h
+--- a/src/sgx/csbgen/sgx_csb.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/csbgen/sgx_csb.h	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,45 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -42990,8 +43123,9 @@
 +        SGX_##T##_pack((dst), &name), _sgx_loop_##name = NULL)
 +
 +#endif
---- a/src/sgx/csbgen/ta.xml
-+++ b/src/sgx/csbgen/ta.xml
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/csbgen/ta.xml b0/src/sgx/csbgen/ta.xml
+--- a/src/sgx/csbgen/ta.xml	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/csbgen/ta.xml	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,193 @@
 +<?xml version="1.0" ?>
 +
@@ -43186,8 +43320,9 @@
 +  </struct>
 +
 +</csbgen>
---- a/src/sgx/csbgen/tests/meson.build
-+++ b/src/sgx/csbgen/tests/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/csbgen/tests/meson.build b0/src/sgx/csbgen/tests/meson.build
+--- a/src/sgx/csbgen/tests/meson.build	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/csbgen/tests/meson.build	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,13 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -43202,8 +43337,9 @@
 +  ),
 +  suite : ['sgx'],
 +)
---- a/src/sgx/csbgen/tests/sgx_csb_test.c
-+++ b/src/sgx/csbgen/tests/sgx_csb_test.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/csbgen/tests/sgx_csb_test.c b0/src/sgx/csbgen/tests/sgx_csb_test.c
+--- a/src/sgx/csbgen/tests/sgx_csb_test.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/csbgen/tests/sgx_csb_test.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,249 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -43454,8 +43590,9 @@
 +   printf("%u/%u state words\n", cases - failures, cases);
 +   return failures ? 1 : 0;
 +}
---- a/src/sgx/csbgen/tex.xml
-+++ b/src/sgx/csbgen/tex.xml
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/csbgen/tex.xml b0/src/sgx/csbgen/tex.xml
+--- a/src/sgx/csbgen/tex.xml	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/csbgen/tex.xml	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,90 @@
 +<?xml version="1.0" ?>
 +
@@ -43547,8 +43684,9 @@
 +  </struct>
 +
 +</csbgen>
---- a/src/sgx/csbgen/vdm.xml
-+++ b/src/sgx/csbgen/vdm.xml
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/csbgen/vdm.xml b0/src/sgx/csbgen/vdm.xml
+--- a/src/sgx/csbgen/vdm.xml	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/csbgen/vdm.xml	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,95 @@
 +<?xml version="1.0" ?>
 +
@@ -43645,8 +43783,9 @@
 +  </struct>
 +
 +</csbgen>
---- a/src/sgx/isa/assembler.c
-+++ b/src/sgx/isa/assembler.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/assembler.c b0/src/sgx/isa/assembler.c
+--- a/src/sgx/isa/assembler.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/assembler.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,193 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -43841,8 +43980,9 @@
 +   }
 +   return st.errors ? 1 : 0;
 +}
---- a/src/sgx/isa/disasm.c
-+++ b/src/sgx/isa/disasm.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/disasm.c b0/src/sgx/isa/disasm.c
+--- a/src/sgx/isa/disasm.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/disasm.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,163 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -44007,8 +44147,9 @@
 +   }
 +   return st.errors ? 1 : 0;
 +}
---- a/src/sgx/isa/isa.h
-+++ b/src/sgx/isa/isa.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/isa.h b0/src/sgx/isa/isa.h
+--- a/src/sgx/isa/isa.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/isa.h	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,13 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -44023,8 +44164,9 @@
 +#include "compiler/isaspec/isaspec.h"
 +
 +#endif
---- a/src/sgx/isa/meson.build
-+++ b/src/sgx/isa/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/meson.build b0/src/sgx/isa/meson.build
+--- a/src/sgx/isa/meson.build	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/meson.build	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,73 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -44099,8 +44241,9 @@
 +if with_tests
 +  subdir('tests')
 +endif
---- a/src/sgx/isa/README.md
-+++ b/src/sgx/isa/README.md
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/README.md b0/src/sgx/isa/README.md
+--- a/src/sgx/isa/README.md	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/README.md	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,153 @@
 +# SGX545 USSE instruction set (isaspec)
 +
@@ -44255,8 +44398,9 @@
 +program-start format control (it emits no `setfc`).
 +`sgx_isa_fdual_use()` and `sgx_isa_coissue_hazard()` give a scheduler
 +the co-issue rules of fdual and efo.
---- a/src/sgx/isa/sgx_isa_asm.c
-+++ b/src/sgx/isa/sgx_isa_asm.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/sgx_isa_asm.c b0/src/sgx/isa/sgx_isa_asm.c
+--- a/src/sgx/isa/sgx_isa_asm.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/sgx_isa_asm.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,1077 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -45335,8 +45479,9 @@
 +   return parse_line(line, I, err, errsize) &&
 +          check_flags(line, I, err, errsize) && check_fit(I, err, errsize);
 +}
---- a/src/sgx/isa/sgx_isa_asm.h
-+++ b/src/sgx/isa/sgx_isa_asm.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/sgx_isa_asm.h b0/src/sgx/isa/sgx_isa_asm.h
+--- a/src/sgx/isa/sgx_isa_asm.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/sgx_isa_asm.h	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,38 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -45376,8 +45521,9 @@
 +#endif
 +
 +#endif
---- a/src/sgx/isa/sgx_isa_asm_int.c
-+++ b/src/sgx/isa/sgx_isa_asm_int.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/sgx_isa_asm_int.c b0/src/sgx/isa/sgx_isa_asm_int.c
+--- a/src/sgx/isa/sgx_isa_asm_int.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/sgx_isa_asm_int.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,495 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -45874,8 +46020,9 @@
 +      return false;
 +   }
 +}
---- a/src/sgx/isa/sgx_isa_coissue.c
-+++ b/src/sgx/isa/sgx_isa_coissue.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/sgx_isa_coissue.c b0/src/sgx/isa/sgx_isa_coissue.c
+--- a/src/sgx/isa/sgx_isa_coissue.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/sgx_isa_coissue.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,147 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -46024,8 +46171,9 @@
 +   }
 +   return NULL;
 +}
---- a/src/sgx/isa/sgx_isa_disasm.c
-+++ b/src/sgx/isa/sgx_isa_disasm.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/sgx_isa_disasm.c b0/src/sgx/isa/sgx_isa_disasm.c
+--- a/src/sgx/isa/sgx_isa_disasm.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/sgx_isa_disasm.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,160 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -46187,8 +46335,9 @@
 +      sgx_isa_setfc(w, &f);
 +   }
 +}
---- a/src/sgx/isa/sgx_isa_encode.c
-+++ b/src/sgx/isa/sgx_isa_encode.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/sgx_isa_encode.c b0/src/sgx/isa/sgx_isa_encode.c
+--- a/src/sgx/isa/sgx_isa_encode.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/sgx_isa_encode.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,206 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -46396,8 +46545,9 @@
 +
 +   return core * 100 + (fc->c10 ? 1 : 0) + (fc->f16 ? 2 : 0);
 +}
---- a/src/sgx/isa/sgx_isa_enums.py
-+++ b/src/sgx/isa/sgx_isa_enums.py
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/sgx_isa_enums.py b0/src/sgx/isa/sgx_isa_enums.py
+--- a/src/sgx/isa/sgx_isa_enums.py	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/sgx_isa_enums.py	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,95 @@
 +#!/usr/bin/env python3
 +# Copyright © 2026 Joseph Telaak
@@ -46494,8 +46644,9 @@
 +
 +if __name__ == '__main__':
 +    main()
---- a/src/sgx/isa/sgx_isa.h
-+++ b/src/sgx/isa/sgx_isa.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/sgx_isa.h b0/src/sgx/isa/sgx_isa.h
+--- a/src/sgx/isa/sgx_isa.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/sgx_isa.h	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,237 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -46734,8 +46885,9 @@
 +#endif
 +
 +#endif
---- a/src/sgx/isa/sgx.xml
-+++ b/src/sgx/isa/sgx.xml
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/sgx.xml b0/src/sgx/isa/sgx.xml
+--- a/src/sgx/isa/sgx.xml	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/sgx.xml	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,4287 @@
 +<?xml version="1.0" encoding="UTF-8"?>
 +<!--
@@ -51024,8 +51176,9 @@
 +
 +
 +</isa>
---- a/src/sgx/isa/tests/coissue.txt
-+++ b/src/sgx/isa/tests/coissue.txt
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/tests/coissue.txt b0/src/sgx/isa/tests/coissue.txt
+--- a/src/sgx/isa/tests/coissue.txt	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/tests/coissue.txt	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,108 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -51135,8 +51288,9 @@
 +
 +# testmask's unnamed type 3 is .tm3
 +testmask.fsubflr.s3z1o.tm3 r0, r1, r2
---- a/src/sgx/isa/tests/gles2.txt
-+++ b/src/sgx/isa/tests/gles2.txt
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/tests/gles2.txt b0/src/sgx/isa/tests/gles2.txt
+--- a/src/sgx/isa/tests/gles2.txt	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/tests/gles2.txt	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,235 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -51373,8 +51527,9 @@
 +reject limm r0, #4294967296
 +reject limm r0, #-2147483649
 +ld.a.d r3, r1, #0 [skipinv]
---- a/src/sgx/isa/tests/int.txt
-+++ b/src/sgx/isa/tests/int.txt
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/tests/int.txt b0/src/sgx/isa/tests/int.txt
+--- a/src/sgx/isa/tests/int.txt	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/tests/int.txt	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,82 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -51458,8 +51613,9 @@
 +fdual.fminmax.frcp r0, r1, -r2, -r3 [rpt=2 fmt sd=i1 sb=i0 sc=i0]
 +fdual.ima32.mov r0, r1, r2, r3 [skipinv nosched syncs sd=i0s0 msrc=i1]
 +(!p0) fdual.fmsa.fmul pa0, pa1.f16.lo, pa2, pa3 [fmt sd=i0 sb=i0 sc=i2]
---- a/src/sgx/isa/tests/meson.build
-+++ b/src/sgx/isa/tests/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/tests/meson.build b0/src/sgx/isa/tests/meson.build
+--- a/src/sgx/isa/tests/meson.build	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/tests/meson.build	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,25 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -51486,8 +51642,9 @@
 +          files('gles2.txt', 'int.txt', 'coissue.txt')],
 +  suite : ['sgx'],
 +)
---- a/src/sgx/isa/tests/sgx_isa_test.c
-+++ b/src/sgx/isa/tests/sgx_isa_test.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/tests/sgx_isa_test.c b0/src/sgx/isa/tests/sgx_isa_test.c
+--- a/src/sgx/isa/tests/sgx_isa_test.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/tests/sgx_isa_test.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,293 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -51782,8 +51939,9 @@
 +   fprintf(stderr, "%u instructions, %u failures\n", count, fails);
 +   return fails ? 1 : 0;
 +}
---- a/src/sgx/isa/tests/tools_test.py
-+++ b/src/sgx/isa/tests/tools_test.py
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/isa/tests/tools_test.py b0/src/sgx/isa/tests/tools_test.py
+--- a/src/sgx/isa/tests/tools_test.py	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/isa/tests/tools_test.py	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,113 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -51898,8 +52056,9 @@
 +
 +if __name__ == '__main__':
 +    sys.exit(main())
---- a/src/sgx/meson.build
-+++ b/src/sgx/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/meson.build b0/src/sgx/meson.build
+--- a/src/sgx/meson.build	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/meson.build	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,14 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -51915,8 +52074,9 @@
 +if gallium_drivers.contains('sgx')
 +  subdir('compiler')
 +endif
---- a/src/sgx/pds/isa.h
-+++ b/src/sgx/pds/isa.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/pds/isa.h b0/src/sgx/pds/isa.h
+--- a/src/sgx/pds/isa.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/pds/isa.h	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,13 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -51931,8 +52091,9 @@
 +#include "compiler/isaspec/isaspec.h"
 +
 +#endif
---- a/src/sgx/pds/meson.build
-+++ b/src/sgx/pds/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/pds/meson.build b0/src/sgx/pds/meson.build
+--- a/src/sgx/pds/meson.build	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/pds/meson.build	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,56 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -51990,8 +52151,9 @@
 +if with_tests
 +  subdir('tests')
 +endif
---- a/src/sgx/pds/README.md
-+++ b/src/sgx/pds/README.md
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/pds/README.md b0/src/sgx/pds/README.md
+--- a/src/sgx/pds/README.md	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/pds/README.md	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,76 @@
 +# SGX545 PDS programs (isaspec)
 +
@@ -52069,8 +52231,9 @@
 +is checked field by field. `sgx_pds_test -f N` fuzzes N random
 +words through decode and re-assembly; `-d` disassembles words read from
 +stdin.
---- a/src/sgx/pds/sgx_pds_asm.c
-+++ b/src/sgx/pds/sgx_pds_asm.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/pds/sgx_pds_asm.c b0/src/sgx/pds/sgx_pds_asm.c
+--- a/src/sgx/pds/sgx_pds_asm.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/pds/sgx_pds_asm.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,277 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -52349,8 +52512,9 @@
 +      return "unknown mnemonic";
 +   }
 +}
---- a/src/sgx/pds/sgx_pds_disasm.c
-+++ b/src/sgx/pds/sgx_pds_disasm.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/pds/sgx_pds_disasm.c b0/src/sgx/pds/sgx_pds_disasm.c
+--- a/src/sgx/pds/sgx_pds_disasm.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/pds/sgx_pds_disasm.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,92 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -52444,8 +52608,9 @@
 +   }
 +   sgx_pds_disasm(words + 4 * rows, n_code, out);
 +}
---- a/src/sgx/pds/sgx_pds_encode.c
-+++ b/src/sgx/pds/sgx_pds_encode.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/pds/sgx_pds_encode.c b0/src/sgx/pds/sgx_pds_encode.c
+--- a/src/sgx/pds/sgx_pds_encode.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/pds/sgx_pds_encode.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,79 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -52526,8 +52691,9 @@
 +DATA_WORD(sgx_pds_douti_w0, douti, sgx_pds_douti)
 +DATA_WORD(sgx_pds_douti_w1, douti_w1, sgx_pds_douti)
 +DATA_WORD(sgx_pds_douta_ctrl, douta_ctrl, sgx_pds_douta)
---- a/src/sgx/pds/sgx_pds.h
-+++ b/src/sgx/pds/sgx_pds.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/pds/sgx_pds.h b0/src/sgx/pds/sgx_pds.h
+--- a/src/sgx/pds/sgx_pds.h	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/pds/sgx_pds.h	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,174 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -52703,8 +52869,9 @@
 +#endif
 +
 +#endif
---- a/src/sgx/pds/sgx_pds.xml
-+++ b/src/sgx/pds/sgx_pds.xml
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/pds/sgx_pds.xml b0/src/sgx/pds/sgx_pds.xml
+--- a/src/sgx/pds/sgx_pds.xml	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/pds/sgx_pds.xml	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,506 @@
 +<?xml version="1.0" encoding="UTF-8"?>
 +<!--
@@ -53212,8 +53379,9 @@
 +</bitset>
 +
 +</isa>
---- a/src/sgx/pds/tests/meson.build
-+++ b/src/sgx/pds/tests/meson.build
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/pds/tests/meson.build b0/src/sgx/pds/tests/meson.build
+--- a/src/sgx/pds/tests/meson.build	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/pds/tests/meson.build	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,16 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -53231,8 +53399,9 @@
 +  args : files('pds.txt'),
 +  suite : ['sgx'],
 +)
---- a/src/sgx/pds/tests/pds.txt
-+++ b/src/sgx/pds/tests/pds.txt
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/pds/tests/pds.txt b0/src/sgx/pds/tests/pds.txt
+--- a/src/sgx/pds/tests/pds.txt	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/pds/tests/pds.txt	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,48 @@
 +# Copyright © 2026 Joseph Telaak
 +# SPDX-License-Identifier: MIT
@@ -53282,8 +53451,9 @@
 +dout7 ds0[0], ds0[0], ds0[0], ds0[0]
 +douti ds0[0], ds0[1], ds0[0], ds0[1] [r2=5]
 +doutd ds1[0], ds1[1], ds1[0], ds1[1] [r1=0x1c]
---- a/src/sgx/pds/tests/sgx_pds_test.c
-+++ b/src/sgx/pds/tests/sgx_pds_test.c
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/sgx/pds/tests/sgx_pds_test.c b0/src/sgx/pds/tests/sgx_pds_test.c
+--- a/src/sgx/pds/tests/sgx_pds_test.c	1969-12-31 18:00:00.000000000 -0600
++++ b/src/sgx/pds/tests/sgx_pds_test.c	2026-12-10 21:02:25.000000000 -0600
 @@ -0,0 +1,282 @@
 +/*
 + * Copyright © 2026 Joseph Telaak
@@ -53567,8 +53737,9 @@
 +   printf("%u checks, %u failures\n", checked, failures);
 +   return failures != 0;
 +}
---- a/src/util/00-mesa-defaults.conf
-+++ b/src/util/00-mesa-defaults.conf
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/util/00-mesa-defaults.conf b0/src/util/00-mesa-defaults.conf
+--- a/src/util/00-mesa-defaults.conf	2026-10-14 10:12:24.000000000 -0500
++++ b/src/util/00-mesa-defaults.conf	2026-12-11 18:50:38.477851709 -0600
 @@ -92,6 +92,17 @@
              <option name="allow_glsl_builtin_variable_redeclaration" value="true" />
          </application>
@@ -53587,8 +53758,9 @@
          <application name="Doom 3: BFG" executable="Doom3BFG.exe">
              <option name="allow_glsl_builtin_variable_redeclaration" value="true" />
              <option name="force_glsl_extensions_warn" value="true" />
---- a/src/util/libsync.h
-+++ b/src/util/libsync.h
+diff --color -ruN -x '*.pre-*' -x '*.orig' -x '*.rej' -x .t4-patched -x .sgx-patched -x README.rst -x '*.pyc' -x __pycache__ -x subprojects a0/src/util/libsync.h b0/src/util/libsync.h
+--- a/src/util/libsync.h	2026-10-14 10:12:24.000000000 -0500
++++ b/src/util/libsync.h	2026-12-12 22:42:28.278553001 -0600
 @@ -47,7 +47,7 @@
  extern "C" {
  #endif
