@@ -34,3 +34,4 @@ ro.config.notification_sound=Tejat.ogg
 ro.config.alarm_alert=Cesium.ogg
 debug.mesa.sgx.perf.notgtfl=1
 ro.t4.logical_size=320x480
+ro.rfkilldisabled=1

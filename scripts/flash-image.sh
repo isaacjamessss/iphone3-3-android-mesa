@@ -4,13 +4,16 @@
 # 2. copies the Wi-Fi chip's firmware from the phone's own iOS (Apple's file: it is never stored in
 #    this repo) and gives it a MAC address (the phone's own, read with ideviceinfo; REAL_MAC=0 uses the
 #    placeholder 02:1a:11:00:00:01). Both stay on your PC and phone.
+#    Same for Bluetooth: the chip's patch (BCM43291A0, 17062 bytes) is cut out of iOS's /usr/sbin/BlueTool,
+#    and the phone's own Bluetooth address is used (REAL_MAC=0: Android picks a random one).
 # 3. builds an ext4 image of exactly the partition's size from $WORK/stage (./install.sh image)
 # 4. iOS writes it to the partition (t4-sparseput, only the used blocks, ~5 MB/s) and verifies it.
 #    This ERASES what was on the Linux partition (an older Android install and its data). iOS itself
 #    and its partitions are not touched.
 #
 # Testing without a phone: DRY_RUN=1 PART_BYTES=<size> FW_DIR=<dir with uno.bin + uno.txt> builds
-# the image (and the sparse stream) but does not connect to anything.
+# the image (and the sparse stream) but does not connect to anything. Add BlueTool (iOS 6.1.3) to FW_DIR
+# to include the Bluetooth patch.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 for t in mke2fs e2fsck python3 fakeroot; do need "$t" "see ./install.sh check"; done
@@ -66,6 +69,43 @@ fr sh -c "mkdir -p '$ST/kk44gpu/system/etc/firmware' && chown 0:0 '$ST/kk44gpu/s
     chmod 755 '$ST/kk44gpu/system/etc/firmware' &&
     cp '$FWD/fw_bcm4329.bin' '$FWD/nvram.txt' '$ST/kk44gpu/system/etc/firmware/' &&
     chown 0:0 '$ST/kk44gpu/system/etc/firmware/'* && chmod 644 '$ST/kk44gpu/system/etc/firmware/'*"
+
+# ---- Bluetooth patch (BCM43291A0) from the phone's iOS ---------------------------------------------
+# iOS 6.1.3 BlueTool carries the patch for this phone's chip (BCM4329C0 ROM, 37.4 MHz clock) at a fixed
+# offset; without it the radio finds nothing. Android's libbt-vendor loads /etc/firmware/BCM4329C0.hcd.
+say "Bluetooth patch"
+BT_OFF=$((0x70a59)) BT_LEN=17062
+BT_SHA=92719ab538313a07aa76ebdd7c11ddef25bc22ee7b4de0567ab0c6697680d4e4   # BCM43291A0_003.001.013.0220.0221
+BTD=$WORK/bt-fw; mkdir -p "$BTD"; rm -f "$BTD/BlueTool" "$BTD/BCM4329C0.hcd"
+if [ -n "${FW_DIR:-}" ]; then
+    [ -f "$FW_DIR/BlueTool" ] && cp "$FW_DIR/BlueTool" "$BTD/BlueTool"
+else
+    iosh "cat /usr/sbin/BlueTool" > "$BTD/BlueTool" 2>/dev/null || rm -f "$BTD/BlueTool"
+fi
+if [ -s "$BTD/BlueTool" ]; then
+    dd if="$BTD/BlueTool" of="$BTD/BCM4329C0.hcd" bs=64K iflag=skip_bytes,count_bytes skip=$BT_OFF count=$BT_LEN status=none
+    rm -f "$BTD/BlueTool"
+fi
+if [ -s "$BTD/BCM4329C0.hcd" ] && [ "$(sha256sum < "$BTD/BCM4329C0.hcd" | cut -d' ' -f1)" = "$BT_SHA" ]; then
+    fr sh -c "cp '$BTD/BCM4329C0.hcd' '$ST/kk44gpu/system/etc/firmware/' &&
+        chown 0:0 '$ST/kk44gpu/system/etc/firmware/BCM4329C0.hcd' && chmod 644 '$ST/kk44gpu/system/etc/firmware/BCM4329C0.hcd'"
+    info "patch copied from iOS BlueTool (the tested iOS 6.1.3 version)"
+else
+    fr rm -f "$ST/kk44gpu/system/etc/firmware/BCM4329C0.hcd"
+    warn "no Bluetooth patch (BlueTool missing or not iOS 6.1.3's): Bluetooth will turn on but find no devices. Everything else will work."
+fi
+BTADDR=""
+if [ "${DRY_RUN:-0}" != 1 ] && [ "${REAL_MAC:-1}" = 1 ]; then
+    m=$(ideviceinfo -k BluetoothAddress 2>/dev/null | tr 'A-F' 'a-f' || true)
+    [[ "$m" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] && BTADDR=$m
+fi
+fr sh -c "sed -i '/^persist.service.bdroid.bdaddr=/d' '$ST/kk44gpu/root/default.prop'"
+if [ -n "$BTADDR" ]; then
+    fr sh -c "echo 'persist.service.bdroid.bdaddr=$BTADDR' >> '$ST/kk44gpu/root/default.prop'"
+    info "Bluetooth address: the phone's own (kept only in $WORK and on the phone)"
+else
+    info "Bluetooth address: Android picks a random one"
+fi
 
 # ---- ext4 image of exactly the partition size ---------------------------------------------------
 say "Building the ext4 image ($((SIZE / 1024 / 1024)) MiB, about 1-2 minutes)"

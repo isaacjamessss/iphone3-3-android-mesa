@@ -27,11 +27,13 @@ cp "$H/config" "$O/.config"
 M="make -C linux-$V O=$O ARCH=arm LLVM=1 -j$(nproc)"
 $M olddefconfig
 $M zImage dtbs modules
-# t4flip (zero-copy scanout helper) is built out of tree
-rm -rf "$B/t4flip"; cp -r "$H/out-of-tree/t4flip" "$B/t4flip"
-make -C "$O" M="$B/t4flip" ARCH=arm LLVM=1 modules
+# t4flip (zero-copy scanout helper) and t4bt (Bluetooth uart3 + reset pins) are built out of tree
+for m in t4flip t4bt; do
+    rm -rf "$B/$m"; cp -r "$H/out-of-tree/$m" "$B/$m"
+    make -C "$O" M="$B/$m" ARCH=arm LLVM=1 modules
+done
 mkdir -p out/modules
 cat "$O/arch/arm/boot/zImage" "$O/arch/arm/boot/dts/samsung/s5l8930-apple-n90.dtb" > out/zImage-dtb
-find "$O" "$B/t4flip" -name '*.ko' -exec cp {} out/modules/ \;
+find "$O" "$B/t4flip" "$B/t4bt" -name '*.ko' -exec cp {} out/modules/ \;
 llvm-strip --strip-debug out/modules/*.ko
 ls -la out/zImage-dtb; ls out/modules | head -50

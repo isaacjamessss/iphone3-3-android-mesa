@@ -14,6 +14,8 @@ on early-init
     insmod /t4/fuse.ko
     # battery (2026-12-15): power_supply before healthd scans; values from service t4-battery (PMU reads)
     insmod /t4/t4battery.ko
+    # Bluetooth (2026-12-16): uart3 -> /dev/ttySAC1 + BCM4329C0 reset/wake pins; t4-bt hands the tty to bluetooth
+    insmod /t4/t4bt.ko
     # zram swap (2026-12-15, with ART): modules here, swap set up by service t4-zram (needs /t4/zram-on)
     insmod /t4/zram/zsmalloc.ko
     insmod /t4/zram/lz4_compress.ko
@@ -185,6 +187,13 @@ on property:sys.boot_completed=1
 service t4-settings /t4ram/busybox sh /t4/t4-settings.sh
     class late_start
     disabled
+    oneshot
+    user root
+    group root
+
+# Bluetooth (2026-12-16): rfkill state + uart3 tty (/dev/ttyBT) to the bluetooth user (t4bt.ko made them)
+service t4-bt /t4ram/busybox sh /t4/t4-bt.sh
+    class core
     oneshot
     user root
     group root

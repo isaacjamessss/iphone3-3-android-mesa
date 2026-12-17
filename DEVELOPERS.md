@@ -77,7 +77,8 @@ Performance notes: docs/PERF-MESA-2026-12-14.md (per-draw CPU cost, `debug.mesa.
 | `ios/` | Ip4Boot.app (+ source), `ip4boot`, `kloader`, iOS helper tools (`t4-sparseput`, `devsize`, `t4-hfs`) |
 | `kernel/` | `linux-7.3.6-iphone4.patch` (everything vs kernel.org 7.3.6), `config`, readable copies of our drivers, older diffs, `build-kernel.sh` |
 | `mesa/` | `mesa-26.2.5-sgx.patch` (everything vs Mesa 26.2.5), readable driver copies in `src/`, `build-android.sh` |
-| `android-src/` | sources of the Android-side pieces: EGL wrapper, gralloc, audio HAL + tools, lights HAL, buttons, pmutool, Audio Output app (`audioroute/`, prebuilt in android/system/app) |
+| `android-src/` | sources of the Android-side pieces: EGL wrapper, gralloc, audio HAL + tools, lights HAL, buttons, pmutool, Audio Output app (`audioroute/`, prebuilt in android/system/app), A2DP volume wrapper (`a2dpgain/`), Bluetooth UART test tools (`bt-tools/`) |
+| `kernel/out-of-tree/t4bt/` | Bluetooth plumbing module (uart3 node, clocks, reset/wake pins); details in [BLUETOOTH.md](BLUETOOTH.md) |
 | `wifi/` | Wi-Fi notes, kernel patch, loader, supplicant build (AOSP wpa_supplicant_8), scan tool |
 | `tools/oc/` | CPU clock scripts (800/1000/1200 MHz) |
 | `gltests/` | GL test programs and benchmark scripts (`scripts/shadefast.sh`, `swipefast.sh`, `libdeploy.sh`) |

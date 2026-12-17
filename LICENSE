@@ -26,12 +26,15 @@ Full texts: LICENSES/GPL-2.0.txt, LICENSES/MIT.txt, LICENSES/Apache-2.0.txt.
 | boot/initrd/bin/busybox, boot/initrd/lib/ld-musl-armhf.so.1 | GPL-2.0 / MIT (Alpine Linux armhf packages busybox and musl) |
 | boot/initrd/usr/sbin/t4-touch-input | third-party binary: the userspace touch driver of the touch4-idroid (iPod touch 4) Android port, binary-patched for the iPhone 4 (chip id, frame length; calibration area zeroed). No source is available to us. |
 | gltests/, tools/, docs/ | GPL-2.0 |
+| kernel/out-of-tree/t4bt/, android/t4/t4bt.ko, android/t4/t4-bt.sh, android-src/bt-tools/ | GPL-2.0 |
+| android-src/a2dpgain/, android/t4/hw/audio.a2dp.default.so (A2DP volume wrapper) | GPL-2.0 |
+| Bluetooth stack from Google's Nexus 7 (2012, "nakasi") KitKat KOT49H factory image, unmodified binaries built by Google from AOSP: android/t4/hw/bluetooth.default.so, android/t4/hw/audio.a2dp.nexus7.so (= its audio.a2dp.default.so), android/system/lib/libbt-hci.so, libbt-utils.so, libbluetooth_jni.so, android/system/vendor/lib/libbt-vendor.so, android/system/etc/bluetooth/{auto_pair_devlist,bt_did,bt_stack}.conf; android/system/app/Bluetooth.apk (the same app deodexed with smali 2.1.3 and signed with the AOSP test key) | Apache-2.0 (AOSP: external/bluetooth/bluedroid, hardware/broadcom/libbt, packages/apps/Bluetooth) |
 
 Not in this repository, on purpose (the install scripts fetch them from their owners at install time):
 - Apple's firmware: iBEC, DeviceTree, boot logo and kernelcache container (downloaded from Apple by
-  scripts/boot-files.sh), the BCM4329 Wi-Fi firmware (copied from the phone's own iOS by
-  scripts/flash-image.sh).
+  scripts/boot-files.sh), the BCM4329 Wi-Fi firmware and the Bluetooth patch BCM4329C0.hcd (cut out of
+  iOS's /usr/sbin/BlueTool), both copied from the phone's own iOS by scripts/flash-image.sh.
 - Google's Android 4.4.2 system image (downloaded from dl.google.com by scripts/build-image.sh) and the
   AOSP system sounds (downloaded from android.googlesource.com, Apache-2.0).
-- The phone's touch-screen calibration and Wi-Fi MAC address (read from the phone at install time,
+- The phone's touch-screen calibration, Wi-Fi MAC address and Bluetooth address (read from the phone at install time,
   never stored in the repository).

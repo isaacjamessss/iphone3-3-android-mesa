@@ -29,6 +29,7 @@ keeps working.
 | Android 4.4.2 KitKat from the NAND | system, apps and data on the phone's flash; everything you install stays |
 | GPU-rendered UI | open-source Mesa SGX535 driver, zero-copy compositing (SurfaceFlinger renders straight into the scanout buffer). Home screen swipes ~32-35 fps, status bar pull ~19 fps (2026-12-15, [docs/PERF-2026-12-15.md](docs/PERF-2026-12-15.md)) |
 | Wi-Fi | brcmfmac (BCM4329) + AOSP wpa_supplicant_8: Settings > Wi-Fi, WPA/WPA2. Guide + check script: [WIFI.md](WIFI.md) |
+| Bluetooth | scan, pair, **A2DP headphones/speakers**, on/off (BCM4329 on uart3, Android's bluedroid stack). Guide: [BLUETOOTH.md](BLUETOOTH.md) |
 | Speaker + headphone audio | music, videos, ringtones. Played by **DMA** (CDMA channel 0x1a) since 2026-12-15: clean, and nearly no CPU. Pick the output with the **Audio Output** app |
 | Boot animation | KitKat's (or yours: `/data/local/bootanimation.zip`, 320x480 frames) |
 | Battery % | estimated from the battery voltage (PMU), charging shown on USB |
@@ -45,7 +46,7 @@ keeps working.
 | Does not work (yet) | |
 |---|---|
 | Cellular (calls, SMS, data) | no baseband support |
-| Camera, Bluetooth, microphone | no drivers |
+| Camera, microphone | no drivers |
 | Headphone jack detection | plugging headphones in does not switch by itself: open the **Audio Output** app and tap Headphones / Speaker |
 | Most 3D games (WIP) | many 3D/GL games still don't start (black screen or close) |
 | 1.2 GHz | not stable at stock voltage |
@@ -105,7 +106,7 @@ files (drivers, GPU libraries, settings).
 ```
 ./install.sh flash-image
 ```
-Copies the Wi-Fi firmware from the phone's own iOS, builds the Android partition and lets iOS write it.
+Copies the Wi-Fi firmware and the Bluetooth patch from the phone's own iOS, builds the Android partition and lets iOS write it.
 
 **5. Install the boot files and the app (phone in iOS, on USB, ~2 minutes):**
 ```
@@ -161,5 +162,6 @@ partition (ext4), loads the GPU driver and switches to Android. Details: [DEVELO
   **BusyBox**, **Alpine Linux / musl**, **Legacy iOS Kit** (kloader), **p0sixspwn** (jailbreak).
 
 Licenses: see [LICENSE](LICENSE) (GPL-2.0 for kernel and our code, MIT for the Mesa / GPU parts,
-Apache-2.0 for Android pieces). No Apple or Google files are in this repository: the installer downloads
-them from Apple and Google, or copies them from your own phone.
+Apache-2.0 for Android pieces). No Apple files are in this repository: the installer downloads them from
+Apple or copies them from your own phone. The only Google-built files are the Bluetooth stack from the
+Nexus 7 KitKat factory image (AOSP code, Apache-2.0; see LICENSE); everything else of Google's is downloaded.
