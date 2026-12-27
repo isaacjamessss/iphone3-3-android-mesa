@@ -192,6 +192,9 @@ struct sgxws_blend {
    /* every pixel shaded (past a discard's feedback) stores 1 at
     * sa[SGXWS_VISIBLE_SA] + 4: occlusion queries */
    uint8_t visible;
+   /* 535, no blend: o0's alpha byte is the constant 1, not the tile's
+    * (wmask 7 writes the colour over it): the object can stay opaque */
+   uint8_t alpha1;
 };
 #define SGXWS_VISIBLE_SA 6
 

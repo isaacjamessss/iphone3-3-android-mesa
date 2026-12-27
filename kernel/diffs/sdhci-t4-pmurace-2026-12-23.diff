@@ -1,0 +1,90 @@
+--- drivers/mmc/host/sdhci-t4.c.pre-pmurace	2026-12-23 18:24:49.227966417 -0600
++++ drivers/mmc/host/sdhci-t4.c	2026-12-23 18:24:49.236628745 -0600
+@@ -32,6 +32,7 @@
+  *   echo 1 > /sys/module/sdhci_t4/parameters/hold_reset   -> park the chip (rescue)
+  */
+ #include <linux/module.h>
++#include <linux/preempt.h>
+ #include <linux/platform_device.h>
+ #include <linux/io.h>
+ #include <linux/delay.h>
+@@ -169,6 +170,38 @@
+ 	return 0;
+ }
+ 
++/*
++ * Userspace (pmutool: battery, backlight, clock scripts) drives the same polled controller through /dev/mem, with a lock of
++ * its own that the kernel can't take. A transfer started in the middle of one of those reads garbage: 2026-12-23, gpio2 read
++ * 0x80 instead of 0x09, 0x82 was written, and the Wi-Fi chip came out of reset with a wrong strap (no scans). So: a value
++ * counts when two reads a few ms apart agree, only a value this board is known to have is changed, writes are checked.
++ */
++static int t4_pmu_read(void __iomem *i2c, u8 reg, u8 *val)
++{
++	u8 a = 0, b = 0;
++	int ret = -EIO;
++
++	for (int n = 0; n < 40; n++) {
++		preempt_disable();
++		ret = t4_pmu_xfer(i2c, 0, reg, &a, 1);
++		preempt_enable();
++		usleep_range(2000 + n * 100, 3000 + n * 100);
++		if (ret)
++			continue;
++		preempt_disable();
++		ret = t4_pmu_xfer(i2c, 0, reg, &b, 1);
++		preempt_enable();
++		if (!ret && a == b) {
++			*val = a;
++			return 0;
++		}
++	}
++	return ret ? ret : -EAGAIN;
++}
++
++/* what the bits outside the mask hold on the n92 (iBoot's values; every boot log since 2026-11-28) */
++static const u8 t4_pmu_gpio_rest[10] = { [2] = 0x09, [5] = 0xd8 };
++
+ static void t4_pmu_apply_gpio_defaults(struct device *dev)
+ {
+ 	void __iomem *i2c = ioremap(T4_PA_I2C0, 0x100);
+@@ -184,10 +217,15 @@
+ 
+ 		if (!mask)
+ 			continue;
+-		ret = t4_pmu_xfer(i2c, 0, T4_PMU_GPIO0 + i, &old, 1);
+-		if (ret) {
+-			dev_err(dev, "PMU: read gpio%d (0x%02x) failed %d, not writing\n",
+-				i, T4_PMU_GPIO0 + i, ret);
++		for (int n = 0; n < 10; n++) {
++			ret = t4_pmu_read(i2c, T4_PMU_GPIO0 + i, &old);
++			if (ret || (old & ~mask) == (t4_pmu_gpio_rest[i] & ~mask))
++				break;
++			msleep(20);
++		}
++		if (ret || (old & ~mask) != (t4_pmu_gpio_rest[i] & ~mask)) {
++			dev_err(dev, "PMU: gpio%d (0x%02x) reads 0x%02x (%d), not what this board has: not writing\n",
++				i, T4_PMU_GPIO0 + i, old, ret);
+ 			continue;
+ 		}
+ 		v = (old & ~mask) | (val & mask);
+@@ -195,11 +233,15 @@
+ 			dev_info(dev, "PMU gpio%d = 0x%02x (ok)\n", i, old);
+ 			continue;
+ 		}
+-		ret = t4_pmu_xfer(i2c, 1, T4_PMU_GPIO0 + i, &v, 1);
+-		if (!ret)
+-			ret = t4_pmu_xfer(i2c, 0, T4_PMU_GPIO0 + i, &rb, 1);
+-		dev_info(dev, "PMU gpio%d 0x%02x -> 0x%02x%s (readback 0x%02x)\n", i, old, v,
+-			 ret ? " FAILED" : "", ret ? 0 : rb);
++		rb = old;
++		for (int n = 0; n < 10 && rb != v; n++) {
++			preempt_disable();
++			ret = t4_pmu_xfer(i2c, 1, T4_PMU_GPIO0 + i, &v, 1);
++			preempt_enable();
++			if (!ret)
++				ret = t4_pmu_read(i2c, T4_PMU_GPIO0 + i, &rb);
++		}
++		dev_info(dev, "PMU gpio%d 0x%02x -> 0x%02x%s (readback 0x%02x)\n", i, old, v, rb == v ? "" : " FAILED", rb);
+ 	}
+ 	iounmap(i2c);
+ }

@@ -162,6 +162,12 @@ struct wsurf {
 	int fourcc;			/* zc 2: the buffers' DRM format */
 	int samples;			/* the config's EGL_SAMPLES: > 1 renders to a private MSAA buffer */
 	buffer_handle_t slots[4];	/* zc 2: which buffer each Mesa import slot holds */
+	/* 2026-12-23, asynchronous flips (kind 3): the framebuffers' dma-bufs plus one of our own, used in turn
+	 * whatever handle SurfaceFlinger passes (its NUM_FRAMEBUFFER_SURFACE_BUFFERS is 2, compiled in). The
+	 * handle queued gets the fd of the buffer just drawn, which gralloc's post then finds queued already */
+	int async, npool, pcur;		/* pcur: the one being drawn */
+	int pool[3];
+	int pstride;
 };
 
 #define T4H_OK(nh) ((nh) && (nh)->numFds == 1 && (nh)->numInts >= 10 && (nh)->data[1] == 0x74346762)
@@ -200,6 +206,113 @@ static int bind_held(struct wsurf *ws, ANativeWindowBuffer_t *buf)
 	ws->held = buf;
 	return 0;
 }
+static void wait_fence(int fd);
+/* --- asynchronous flips: /dev/t4flip (mainline/src/t4flip/t4flip.c) + a third CMA framebuffer ---------------- */
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/system_properties.h>
+struct t4_heap_alloc { uint64_t len; uint32_t fd, fd_flags; uint64_t heap_flags; };
+#define T4_HEAP_ALLOC (int)((3u << 30) | (sizeof(struct t4_heap_alloc) << 16) | ('H' << 8) | 0x0)
+#define T4FLIP_IOC(nr) (int)((1u << 30) | (sizeof(int) << 16) | ('t' << 8) | (nr))
+#define T4FLIP_QUEUE T4FLIP_IOC(2)
+#define T4FLIP_RETIRE T4FLIP_IOC(3)
+static int flipfd = -1;
+
+/* point the pbuffer at pool buffer i (Mesa import slot i), rebinding the context as bind_held does */
+static int bind_pool(struct wsurf *ws, int i)
+{
+	if (!m_eglT4PbufferBind(ws->dpy, ws->pb, i, ws->pool[i], ws->pstride, ws->fourcc)) {
+		LOGE("async flip: bind of framebuffer %d failed", i);
+		return -1;
+	}
+	EGLContext cur = m_eglGetCurrentContext();
+	if (cur != EGL_NO_CONTEXT && m_eglGetCurrentSurface(EGL_DRAW) == ws->pb) {
+		EGLSurface rd = m_eglGetCurrentSurface(EGL_READ);
+		m_eglMakeCurrent(ws->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+		m_eglMakeCurrent(ws->dpy, ws->pb, rd, cur);
+	}
+	ws->pcur = i;
+	return 0;
+}
+
+/* a framebuffer surface just made (Mesa slot 0 = first's buffer): the pool, or async stays 0 and present() finishes
+ * and posts as before. Off: setprop debug.t4.asyncflip 0, then restart the framework. */
+static void async_init(struct wsurf *ws, ANativeWindowBuffer_t *first)
+{
+	const native_handle_t *nh = first->handle;
+	char v[PROP_VALUE_MAX] = "";
+	struct t4_heap_alloc ha = { .len = (uint64_t)nh->data[2], .fd_flags = O_RDWR | O_CLOEXEC };
+	int bad = -1;
+
+	__system_property_get("debug.t4.asyncflip", v);
+	if (v[0] == '0')
+		return;
+	if (flipfd < 0)
+		flipfd = open("/dev/t4flip", O_RDWR | O_CLOEXEC);
+	/* an old module: ENOTTY; ours: EBADF for fd -1 */
+	if (flipfd < 0 || !ioctl(flipfd, T4FLIP_RETIRE, bad) || errno != EBADF) {
+		LOGI("async flip: no support in /dev/t4flip (%d)", errno);
+		goto off;
+	}
+	int heap = open("/dev/dma_heap/default_cma_region", O_RDWR | O_CLOEXEC);
+	int e = heap < 0 ? -1 : ioctl(heap, T4_HEAP_ALLOC, &ha);
+	if (heap >= 0)
+		close(heap);
+	if (e) {
+		LOGE("async flip: no memory for a third framebuffer (%d)", errno);
+		goto off;
+	}
+	ws->pool[0] = dup(nh->data[0]);	/* our own descriptors: the handles' ones change hands below */
+	ws->pool[1] = (int)ha.fd;
+	ws->npool = 2;
+	ws->pstride = first->stride * 4;
+	ws->pcur = 0;
+	ws->async = 1;
+	LOGI("async flip: on");
+	return;
+off:
+	if (flipfd >= 0)
+		close(flipfd);
+	flipfd = -1;
+}
+
+/* the frame in pool[pcur] is submitted: queue its flip, then make the next buffer ready to draw into */
+static EGLBoolean async_present(struct wsurf *ws)
+{
+	ANativeWindowBuffer_t *done = ws->held, *buf = NULL;
+	int fence = -1, cur = ws->pcur, *hfd = (int *)&done->handle->data[0], own = *hfd;
+
+	g_Flush();		/* the job's fence is on the dma-buf when this returns (IMPORT_SYNC_FILE) */
+	if (ioctl(flipfd, T4FLIP_QUEUE, ws->pool[cur])) {
+		LOGE("async flip: queue failed (%d), finishing instead", errno);
+		g_Finish();	/* gralloc's post shows it */
+	}
+	/* post runs inside queueBuffer (FramebufferSurface, no hwcomposer): the handle names the drawn buffer
+	 * for that long, then gets its own descriptor back (gralloc closes it when the buffer is freed) */
+	*hfd = ws->pool[cur];
+	ws->held = NULL;
+	int q = ws->win->queueBuffer(ws->win, done, -1);
+	*hfd = own;
+	if (q) {
+		LOGE("async flip: queueBuffer failed");
+		return EGL_FALSE;
+	}
+	if (ws->win->dequeueBuffer(ws->win, &buf, &fence) || !buf) {
+		LOGE("async flip: dequeueBuffer failed");
+		return EGL_FALSE;
+	}
+	wait_fence(fence);
+	ws->held = buf;
+	/* SurfaceFlinger's second framebuffer, the first time it comes */
+	if (ws->npool < 3 && buf != done)
+		ws->pool[ws->npool++] = dup(buf->handle->data[0]);
+	/* round robin = the one shown longest ago: replaced on screen by a frame that is done or nearly */
+	int next = (cur + 1) % ws->npool;
+	if (ioctl(flipfd, T4FLIP_RETIRE, ws->pool[next]))
+		LOGE("async flip: framebuffer %d still in use (%d)", next, errno);
+	return bind_pool(ws, next) ? EGL_FALSE : EGL_TRUE;
+}
+
 static struct wsurf *wsurfs;
 static pthread_mutex_t wlock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -253,6 +366,8 @@ static EGLBoolean present(struct wsurf *ws)
 		 * (IMPORT_SYNC_FILE) and SurfaceFlinger's job waits on it (EXPORT_SYNC_FILE), so the CPU
 		 * need not wait (SystemUI spent 30% of a status-bar pull in this glFinish, 2026-12-14).
 		 * Framebuffers (kind 3) the CLCD scans directly, outside the fences: finish first. */
+		if (ws->async && ws->held)
+			return async_present(ws);
 		if (ws->kind == 3)
 			g_Finish();
 		else if (ws->samples > 1 && m_eglT4SwapPbuffer)
@@ -436,7 +551,15 @@ static int cfg_is_msaa(EGLDisplay d, EGLConfig c)
 	EGLint s = 0, b = 0;
 	m_eglGetConfigAttrib(d, c, EGL_SAMPLES, &s);
 	m_eglGetConfigAttrib(d, c, EGL_SAMPLE_BUFFERS, &b);
-	return s > 1 || b > 0;
+	if (s > 1 || b > 0)
+		return 1;
+	/* 2026-12-23: nor depth without stencil. Block Puzzle (cocos2d-x) got D24S0 and its stencil clipping then
+	 * painted the mask shapes over the whole board; the D24S8 twin is always in the list and costs the same
+	 * (the SGX535 path keeps both on chip, never stored). */
+	EGLint z = 0, st = 0;
+	m_eglGetConfigAttrib(d, c, EGL_DEPTH_SIZE, &z);
+	m_eglGetConfigAttrib(d, c, EGL_STENCIL_SIZE, &st);
+	return z > 0 && st == 0;
 }
 
 EXPORT EGLBoolean eglChooseConfig(EGLDisplay d, const EGLint *attr, EGLConfig *c, EGLint n, EGLint *num)
@@ -602,6 +725,8 @@ EXPORT EGLSurface eglCreateWindowSurface(EGLDisplay d, EGLConfig c, EGLNativeWin
 		ws->held = first;
 		ws->kind = fb_kind ? fb_kind : 2;
 		ws->fourcc = fb_kind == 3 ? 0x34325258 /* XR24 */ : win_fourcc;
+		if (fb_kind == 3)
+			async_init(ws, first);
 	} else if (zc == 0) {
 		native_window_set_buffers_dimensions(win, w, h);
 		native_window_set_usage(win, GRALLOC_USAGE_SW_WRITE_OFTEN | GRALLOC_USAGE_HW_TEXTURE);
@@ -640,6 +765,8 @@ EXPORT EGLBoolean eglDestroySurface(EGLDisplay d, EGLSurface s)
 	if (ws) {
 		if (ws->held)
 			ws->win->cancelBuffer(ws->win, ws->held, -1);
+		for (int i = 0; i < ws->npool; i++)
+			close(ws->pool[i]);
 		ws->win->common.decRef(&ws->win->common);
 		free(ws->tmp);
 		free(ws);

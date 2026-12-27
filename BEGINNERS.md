@@ -5,17 +5,17 @@ compile anything and you do **not** download anything by hand: the scripts fetch
 (Google's Android image, Apple's bootloader files, ringtones) and everything else is already prebuilt in
 this repository.
 
-> **Work in progress — read this first.**
-> - The Android UI **is drawn by the GPU** (open-source driver), but it is still **slow and choppy**:
->   expect lag when scrolling, opening apps and pulling down the status bar.
-> - **Games are work in progress and mostly don't start yet** (black screen, or they close right away).
->   Treat this as a tech demo, not a daily phone.
+> **A hobby project — read this first.**
+> - You can choose **Android 4.4 KitKat** (older, longer tested) or **Android 5.1 Lollipop** (newer look, headphones
+>   switch by themselves; Bluetooth music not confirmed yet). You can change later, but that erases Android's apps.
+> - The Android UI is drawn by the GPU (open-source driver) and simple 2D games run well since December 2026. **Most 3D games
+>   don't start** (black screen, or they close right away).
 > - The CPU runs **overclocked to 1 GHz** (stock is 800 MHz; 1 GHz is the iPad 1's clock, at stock
 >   voltage). It has been stable on the test phone. If yours crashes or gets hot, switch it off (see
 >   "Turning off the overclock" below).
-> - The newest GPU speed-up build in this repo **has not been run on the phone yet**: if the screen shows
->   glitches, see TROUBLESHOOTING.md ("Mesa CPU-saving caches").
-> - No calls, SMS, mobile data, camera, Bluetooth or microphone.
+> - Both Androids run on the test phone, but an image freshly made by this version of the installer has not been started
+>   yet. If yours does not start, Power + Home gets you back to iOS.
+> - No calls, SMS, mobile data, camera or microphone.
 > - iOS stays installed and the phone always powers on into iOS. Android is something you start from iOS.
 
 ## 0. What you need
@@ -65,7 +65,8 @@ Everything should say `ok`. If something says `MISSING` or `WARNING`, it tells y
 ## 3. Install (one command)
 
 ```
-./install.sh all
+./install.sh all        # Android 4.4 KitKat
+./install.sh all51      # or: Android 5.1 Lollipop
 ```
 
 This runs every step in order and pauses between them. What you will be asked:
@@ -83,7 +84,7 @@ If a step fails, it says why. Fix that, then run just that step again (for examp
 ```
 ./install.sh check
 ./install.sh partitions
-./install.sh image
+./install.sh image          (Android 5.1: ./install.sh image51)
 ./install.sh flash-image
 ./install.sh boot-files
 ./install.sh first-boot
@@ -94,14 +95,18 @@ If a step fails, it says why. Fix that, then run just that step again (for examp
 1. On the iPhone, open the app **Android** (Ip4Boot) > **Boot Android** > **Boot**.
 2. The screen goes **dark for about 2 minutes**. That's normal. Don't touch it (pressing Home once,
    3–5 seconds after it goes dark, wakes it sooner).
-3. The **first** boot takes another 3–5 minutes. There is no boot animation.
+3. The **first** boot takes longer: another 3–5 minutes on 4.4. On 5.1 the screen stays dark; give it up to 10 minutes, on USB power.
+   On 5.1 the screen goes black **once more** shortly after it first appears: Android restarts its interface to set
+   the screen size. That happens only once.
 4. Unlock, finish setup, then Settings > Wi-Fi.
 
 **Buttons:** Home = Home · Power = screen off/on (hold = power menu) · Volume = volume ·
 **Ring/silent switch = Back**.
 
-**Headphones:** Android does not notice when you plug them in. Open the **Audio Output** app and tap
+**Headphones:** Android 5.1 switches by itself. Android 4.4 does not notice when you plug them in: open the **Audio Output** app and tap
 **Headphones** (or **Speaker** to switch back).
+
+**Bluetooth headphones/speakers:** Settings > Bluetooth, see [BLUETOOTH.md](BLUETOOTH.md).
 
 **Wi-Fi:** Settings > Wi-Fi > tap your network > password. If it doesn't show up, see [WIFI.md](WIFI.md)
 (`./install.sh wifi` checks everything for you).

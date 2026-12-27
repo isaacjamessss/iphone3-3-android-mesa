@@ -1,0 +1,111 @@
+#!/bin/sh
+# t4-gadget (2026-12-15): the USB gadget through configfs (kernel kbuild-73-usb: no built-in CDC composite).
+#   t4-gadget boot      initrd: serial (acm.GS0 -> PC ttyACM0) + network (ecm.usb0, 192.168.7.2), as before
+#   t4-gadget android   Android: serial + network + the functions in sys.usb.config (adb = FunctionFS for
+#                       adbd, mtp = f_mtp /dev/mtp_usb); KitKat's UsbDeviceManager only knows the old
+#                       android_usb gadget, so MTP is started by a root USB_STATE broadcast.
+# Copied to /t4/t4-gadget.sh at every boot by the initrd (a broken copy is fixed by reinstalling the payload).
+# Old kernel (built-in gadget, no configfs gadget): does nothing.
+B=busybox; [ -x /t4ram/busybox ] && B=/t4ram/busybox
+CF=/sys/kernel/config; G=$CF/usb_gadget/g1; C=$G/configs/c.1
+log() { echo "t4-gadget: $*" > /dev/kmsg; }
+$B grep -q " $CF configfs" /proc/mounts || $B mount -t configfs none $CF 2>/dev/null
+[ -d $CF/usb_gadget ] || { log "no configfs gadget support (old kernel)"; exit 0; }
+UDC=$($B ls /sys/class/udc 2>/dev/null | $B head -1)
+[ -n "$UDC" ] || { log "no UDC"; exit 1; }
+w() { echo "$2" > "$1" 2>/dev/null; }
+setup() {
+	[ -d $G ] && return
+	$B mkdir -p $G $G/strings/0x409 $C $C/strings/0x409 $G/functions/acm.GS0 $G/functions/ecm.usb0
+	w $G/idVendor 0x18d1; w $G/idProduct 0x4ee7; w $G/bcdDevice 0x0404; w $G/bcdUSB 0x0200
+	w $G/strings/0x409/manufacturer "Apple"; w $G/strings/0x409/product "iPhone 4 (Android)"
+	w $G/strings/0x409/serialnumber "T4KK0001"
+	w $C/strings/0x409/configuration "t4"; w $C/MaxPower 500
+	w $G/functions/ecm.usb0/dev_addr 02:00:00:a4:00:01; w $G/functions/ecm.usb0/host_addr 02:00:00:a4:00:02
+}
+unbind() { [ -n "$(cat $G/UDC 2>/dev/null)" ] && w $G/UDC ""; }
+links() { for l in $C/*.*; do [ -L "$l" ] && $B rm "$l"; done; }
+link() { [ -e "$C/$1" ] || $B ln -s "$G/functions/$1" "$C/$1"; }
+bind() {
+	for i in 1 2 3; do echo "$UDC" > $G/UDC 2>/dev/null && return 0; $B sleep 1; done
+	log "bind failed"; return 1
+}
+UC=/sys/class/udc/$UDC
+hostcfg() { for i in $($B seq 16); do [ "$(cat $UC/state 2>/dev/null)" = configured ] && return 0; $B sleep 0.25; done; return 1; }
+toggle() { echo disconnect > $UC/soft_connect; $B sleep 1; echo connect > $UC/soft_connect; }
+net() {
+	for i in $($B seq 20); do [ -e /sys/class/net/usb0 ] && break; $B sleep 0.25; done
+	$B ip link set usb0 up 2>/dev/null; $B ip addr add 192.168.7.2/24 dev usb0 2>/dev/null; true
+}
+case "$1" in
+boot)
+	setup; unbind; links; link acm.GS0; link ecm.usb0; bind && log "boot: serial + network"; net ;;
+	# (first bind after power-up enumerates by itself)
+android)
+	# 2026-12-15: after an unbind/bind the A4's dwc2 is not re-enumerated by itself; a soft_connect toggle
+	# re-enumerates it (usbtest: 1.45 s). /t4/usb-noswitch keeps the boot gadget (serial + network, adb TCP).
+	echo 5 > /proc/sys/net/ipv4/tcp_retries2	# a dead TCP peer (adb over the USB network) fails in ~6 s, not 15 min: KitKat's adbd blocks on it
+	if [ -e /t4/usb-noswitch ]; then
+		[ "$(/system/bin/getprop service.adb.tcp.port)" = 5555 ] || {
+			/system/bin/setprop service.adb.tcp.port 5555; /system/bin/stop adbd; /system/bin/start adbd; }
+		/system/bin/setprop sys.usb.state "$(/system/bin/getprop sys.usb.config)"
+		log "android: boot gadget kept (serial + network), adb on TCP 5555"; exit 0
+	fi
+	# only the gadget the (new) initrd built: with the old kernel the built-in gadget owns the port, and
+	# a FunctionFS adbd there would never bind (adbd would leave TCP: no adb at all)
+	[ -d $G ] && [ -L $C/ecm.usb0 ] || { log "no initrd gadget g1: nothing to do"; exit 0; }
+	CFG=$(/system/bin/getprop sys.usb.config); [ -n "$CFG" ] || CFG=adb
+	# The A4's dwc2 has 8 endpoints (GHWCFG2). KitKat's adbd over FunctionFS dies when today's host adb
+	# sends bulk data (pushes: "functionfs read size > requested", adbd exits, the gadget drops), so by
+	# default: network + mtp + serial would be 9; network (3) + mtp (3) = 6, adb on TCP 5555 over the USB
+	# network (robust). /t4/usb-ffsadb: network + mtp + FunctionFS adb (8), no serial.
+	FFSADB=0; [ -e /t4/usb-ffsadb ] && case ",$CFG," in *,adb,*) FFSADB=1;; esac
+	[ $FFSADB = 1 ] || { CFG=$(echo ",$CFG," | $B sed 's/,adb,/,/g; s/^,//; s/,$//'); [ -n "$CFG" ] || CFG=none; }
+	if [ $FFSADB = 0 ] && [ "$(/system/bin/getprop service.adb.tcp.port)" != 5555 ]; then
+		/system/bin/setprop service.adb.tcp.port 5555; /system/bin/stop adbd; /system/bin/start adbd; fi
+	unbind; links; link ecm.usb0
+	case ",$CFG," in *,mtp,*) $B mkdir -p $G/functions/mtp.gs0; link mtp.gs0;; esac
+	case ",$CFG,$FFSADB" in *,adb,*1)
+		$B mkdir -p $G/functions/ffs.adb /dev/usb-ffs/adb
+		$B grep -q " /dev/usb-ffs/adb functionfs" /proc/mounts || $B mount -t functionfs adb /dev/usb-ffs/adb -o uid=2000,gid=2000
+		link ffs.adb
+		/system/bin/start adbd
+		for i in $($B seq 40); do [ -e /dev/usb-ffs/adb/ep1 ] && break; $B sleep 0.25; done
+		[ -e /dev/usb-ffs/adb/ep1 ] || log "adbd did not open FunctionFS";;
+	esac
+	M=0; A=0; case ",$CFG," in *,mtp,*) M=1;; esac; case ",$CFG," in *,adb,*) A=1;; esac
+	case $M$A in 11) w $G/idProduct 0x4ee2;; 10) w $G/idProduct 0x4ee1;; *) w $G/idProduct 0x4ee7;; esac
+	bind && log "android: $CFG (+ serial, network)"
+	if ! hostcfg; then
+		log "android: no host after bind, soft_connect toggle"; toggle
+		hostcfg || { toggle; hostcfg; } || {
+			log "android: still no host: back to serial + network"
+			unbind; links; link acm.GS0; link ecm.usb0; w $G/idProduct 0x4ee7; bind; toggle; hostcfg
+			/system/bin/setprop service.adb.tcp.port 5555; /system/bin/stop adbd; /system/bin/start adbd
+			CFG=none; }
+	fi
+	net
+	/system/bin/setprop sys.usb.state "$(/system/bin/getprop sys.usb.config)"
+	case ",$CFG," in *,mtp,*)	# start MtpService (MediaProvider's MtpReceiver) once the framework is up
+		( for i in $($B seq 120); do [ "$(/system/bin/getprop sys.boot_completed)" = 1 ] && break; $B sleep 1; done; $B sleep 3
+		  /system/bin/am broadcast -a android.hardware.usb.action.USB_STATE --ez connected true --ez configured true \
+			--ez mtp true $(case ",$CFG," in *,adb,*) echo --ez adb true;; esac) >/dev/null 2>&1 ) &;;
+	esac ;;
+watch)	# t4-usbwatch service: keep the PC's view alive. Not configured -> soft_connect toggle every ~10 s;
+	# 45 s without a host -> serial + network fallback (also re-enumerates after a cable replug)
+	n=0
+	while :; do
+		$B sleep 3
+		[ -d $G ] && [ -n "$(cat $G/UDC 2>/dev/null)" ] || { n=0; continue; }
+		if [ "$(cat $UC/state 2>/dev/null)" = configured ]; then n=0; continue; fi
+		n=$((n + 3))
+		case $n in 12|24|36) log "watch: no host for $n s, toggle"; toggle;; esac
+		if [ $n -ge 45 ]; then
+			log "watch: no host for 45 s: serial + network fallback"
+			unbind; links; link acm.GS0; link ecm.usb0; w $G/idProduct 0x4ee7; bind; toggle; net
+			/system/bin/setprop service.adb.tcp.port 5555; /system/bin/stop adbd; /system/bin/start adbd
+			n=-120	# give the fallback time
+		fi
+	done ;;
+*) echo "usage: t4-gadget boot|android|watch"; exit 1 ;;
+esac

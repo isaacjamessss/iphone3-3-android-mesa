@@ -169,6 +169,7 @@ int main(int argc, char **argv) {
             usleep(150000); }
         i2c_addr8 = 0x94; return 0;
     }
+    if (getenv("TXDMA")) { printf("txcom %08x -> 0xe\n", R(i2s, 0x08)); R(i2s, 0x08) = 0xE; return 0; }   /* unstick a stalled CDMA stream */
     if (getenv("MIKEY")) {   /* MIKEY=34[,secs]: write Mikey (0x72) reg1 = mode, then poll regs 0x00-0x0f, print changes */
         unsigned mode = strtoul(getenv("MIKEY"), 0, 16); int secs = strchr(getenv("MIKEY"), ',') ? atoi(strchr(getenv("MIKEY"), ',') + 1) : 20;
         i2c_addr8 = 0x72;
@@ -289,8 +290,9 @@ int main(int argc, char **argv) {
         printf("iosregs written, %d mismatches\n", bad);
         if (getenv("PROBE6F")) {   /* run the port ~0.3 s, sample 0x6f */
             uint32_t tc = getenv("TXCON") ? strtoul(getenv("TXCON"), 0, 16) : 0x03000081;
+            uint32_t txwas = R(i2s, 0x08);   /* bit 1 = CDMA requests: snd-t4audio is streaming, give them back below or it stalls */
             R(i2s, 0x08) = 1; R(i2s, 0x410) = 0xE8000300; R(i2s, 0x04) = tc; R(i2s, 0x30) = 0x1000; R(i2s, 0x34) = 0; R(i2s, 0x40) = 0;
-            R(i2s, 0x00) = 0x181; R(i2s, 0x00) = 0x1a1; R(i2s, 0x08) = 0xC;
+            R(i2s, 0x00) = 0x181; R(i2s, 0x00) = 0x1a1; R(i2s, 0x08) = (txwas & 2) ? 0xE : 0xC;
             if (getenv("INITONLY")) { printf("t4-audio-init: codec+I2S0 running (6f=%02x), ready for /dev/t4audio\n", rd(0x6f)); return 0; }
             if (getenv("PROBETONE")) {   /* same setup, continuous sine, no I2C in the loop */
                 double hz = getenv("HZ") ? atof(getenv("HZ")) : 440, secs = getenv("SECS") ? atof(getenv("SECS")) : 8, ph = 0, st = 2 * M_PI * hz / 44100;

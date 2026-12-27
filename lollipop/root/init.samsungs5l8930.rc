@@ -1,0 +1,183 @@
+# iPhone 4 (Apple A4) Android 5.1.1 on kernel 7.3.6-lean; root = the phone's "Linux" partition
+# (or an image served by the PC over the USB network, see DEVELOPERS.md).
+# The initrd did: usb0 192.168.7.2, nbd0, powervr_sgx, touch, our kernel modules bound over /t4/*.ko.
+on early-init
+    mount debugfs debugfs /sys/kernel/debug
+    write /sys/module/t4nand/parameters/read_wait 2
+    write /sys/module/t4nand/parameters/hw_aes 1
+    write /sys/module/t4nand/parameters/hw_aes_verify 0
+    write /sys/module/t4nand/parameters/lazy_rmw 1
+    write /sys/module/t4nand/parameters/write_dma_irq 1
+    write /sys/module/t4nand/parameters/write_async 1
+    mount tmpfs tmpfs /t4ram mode=0755
+    copy /t4/busybox /t4ram/busybox
+    chmod 0755 /t4ram/busybox
+    copy /t4/t4-route.sh /t4ram/t4-route.sh
+    insmod /t4/t4battery.ko
+    insmod /t4/fuse.ko
+    insmod /t4/t4bt.ko
+    insmod /t4/zram/zsmalloc.ko
+    insmod /t4/zram/lz4_compress.ko
+    insmod /t4/zram/zram.ko
+
+on init
+    # emulated storage (Nexus 5 layout): /data/media/0 -> FUSE /mnt/shell/emulated/0 -> per-app /storage/emulated/0
+    # goes together with the framework-res.apk made by image/apkedit.py; never one without the other (apps abort)
+    mkdir /mnt/shell 0700 shell shell
+    mkdir /mnt/shell/emulated 0700 shell shell
+    mkdir /storage/emulated 0555 root root
+    export EXTERNAL_STORAGE /storage/emulated/legacy
+    export EMULATED_STORAGE_SOURCE /mnt/shell/emulated
+    export EMULATED_STORAGE_TARGET /storage/emulated
+    symlink /storage/emulated/legacy /sdcard
+    symlink /storage/emulated/legacy /mnt/sdcard
+    symlink /mnt/shell/emulated/0 /storage/emulated/legacy
+
+on fs
+    # a tmpfs /cache: mount_all must succeed for the 'nonencrypted' trigger (class main)
+    mount_all /fstab.samsungs5l8930
+
+on post-fs-data
+    mkdir /data/media 0770 media_rw media_rw
+    mkdir /data/media/0 0770 media_rw media_rw
+    mkdir /data/misc/bluedroid 0770 bluetooth net_bt_stack
+    mkdir /data/misc/bluetooth 0770 system system
+    setprop vold.post_fs_data_done 1
+
+on boot
+    write /sys/module/powervr_sgx/parameters/poll_us 2000
+    write /proc/sys/vm/watermark_boost_factor 0
+    write /proc/sys/vm/compaction_proactiveness 0
+    setprop service.adb.tcp.port 5555
+    setprop ro.radio.noril yes
+    setprop wifi.interface wlan0
+    start adbd
+
+service t4-serial /t4ram/busybox sh -c "export PATH=/t4ram:/system/bin; while true; do [ -c /dev/ttyGS0 ] && /t4ram/busybox setsid /t4ram/busybox sh -i </dev/ttyGS0 >/dev/ttyGS0 2>&1; /t4ram/busybox sleep 2; done"
+    class core
+    user root
+    group root
+
+service t4-flip /t4ram/busybox sh /t4/t4-flip.sh
+    class core
+    oneshot
+    user root
+    group root
+
+service t4-oc /t4/busybox sh /t4/a4-1ghz.sh 1000
+    class core
+    oneshot
+    user root
+    group root
+
+service t4-buttons /t4/t4-buttons
+    class core
+    user root
+    group root
+
+service t4-backlight /t4/busybox sh /t4/t4-backlight.sh
+    class core
+    user root
+    group root
+
+service t4-battery /t4ram/busybox sh /t4/t4-battery.sh
+    class core
+    user root
+    group root
+
+# netd (Android 5) rebuilds the ip rules without "lookup main": keep the USB link (= our disk) alive
+service t4-route /t4ram/busybox sh /t4ram/t4-route.sh
+    class core
+    user root
+    group root
+
+service sdcard /system/bin/sdcard -u 1023 -g 1023 -l /data/media /mnt/shell/emulated
+    class late_start
+    oneshot
+
+service t4-audio /t4/busybox sh /t4/audio/t4-audio-init.sh spk
+    class core
+    user root
+    group root
+    oneshot
+
+service t4-audio-ctl /t4/busybox sh /t4/audio/t4-audio-ctl.sh
+    class core
+    user root
+    group root
+
+# Wi-Fi: BCM4329 (sdhci-t4 + brcmfmac), KitKat's wpa_supplicant
+service t4-wifi /t4/busybox sh /t4/wifi/t4-wifi-load.sh /t4/wifi
+    class core
+    user root
+    group root
+    oneshot
+    setenv T4_VARIANTS ""
+
+service wpa_supplicant /system/bin/wpa_supplicant -iwlan0 -Dnl80211 -c/data/misc/wifi/wpa_supplicant.conf -O/data/misc/wifi/sockets -e/data/misc/wifi/entropy.bin -g@android:wpa_wlan0
+    class main
+    socket wpa_wlan0 dgram 660 wifi wifi
+    disabled
+    oneshot
+
+service dhcpcd_wlan0 /system/bin/dhcpcd -ABKL
+    class main
+    disabled
+    oneshot
+
+service iprenew_wlan0 /system/bin/dhcpcd -n
+    class main
+    disabled
+    oneshot
+
+service t4-clock /t4/busybox sh /t4/t4-clock.sh
+    class main
+    user root
+    group root
+
+service t4-zram /t4/busybox sh /t4/t4-zram.sh
+    class core
+    user root
+    group root
+    oneshot
+
+# Bluetooth: rfkill state + uart3 tty (t4bt.ko) to the bluetooth user
+service t4-bt /t4ram/busybox sh /t4/t4-bt.sh
+    class core
+    oneshot
+    user root
+    group root
+
+# MTP: the framework only knows the old android_usb gadget; t4-gadget.sh relinks the configfs one and starts MtpService
+on property:sys.boot_completed=1
+    setprop sys.usb.config mtp,adb
+    start t4-usb
+    start t4-usbwatch
+    start t4-firstboot
+
+service t4-usb /t4ram/busybox sh /t4/t4-usb.sh android
+    class core
+    disabled
+    oneshot
+    user root
+    group root
+
+service t4-usbwatch /t4ram/busybox sh /t4/t4-usb.sh watch
+    class core
+    disabled
+    user root
+    group root
+
+# headphone detection (CD3282): speaker <-> headphones by itself
+service t4-jack /t4/t4-jack
+    class main
+    user root
+    group root
+
+# once, after the very first start: 320x480 / density 160 (/t4/t4-firstboot.sh)
+service t4-firstboot /t4ram/busybox sh /t4/t4-firstboot.sh
+    class late_start
+    disabled
+    oneshot
+    user root
+    group root

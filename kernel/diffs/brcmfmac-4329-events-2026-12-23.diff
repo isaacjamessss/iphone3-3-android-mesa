@@ -1,0 +1,23 @@
+--- a/fweh.c	2026-12-23 20:33:36.315398642 -0600
++++ drivers/net/wireless/broadcom/brcm80211/brcmfmac/fweh.c	2026-12-23 20:34:43.479193293 -0600
+@@ -5,6 +5,7 @@
+ #include <linux/netdevice.h>
+ 
+ #include "brcmu_wifi.h"
++#include <brcm_hw_ids.h>
+ #include "brcmu_utils.h"
+ 
+ #include "cfg80211.h"
+@@ -512,6 +513,12 @@
+ 
+ 	/* use memcpy to get aligned event message */
+ 	memcpy(&event->emsg, &event_packet->msg, sizeof(event->emsg));
++	/* The BCM4329 firmware (4.221.90.5, iOS) leaves ifidx/bsscfgidx uninitialised in about every third event: random
++	 * values, so events (link, auth, 4-way handshake, scan results) were dropped with "invalid bsscfg index" or "no
++	 * interface object" and joins failed as a wrong password. It only has the primary interface.
++	 */
++	if (drvr->bus_if->chip == BRCM_CC_4329_CHIP_ID)
++		event->ifidx = event->emsg.ifidx = event->emsg.bsscfgidx = 0;
+ 	memcpy(event->data, data, datalen);
+ 	memcpy(event->ifaddr, event_packet->eth.h_dest, ETH_ALEN);
+ 

@@ -14,6 +14,14 @@ loses anything: Android, its apps and data stay on the phone, and iOS is not aff
 - **First boot is slow:** the first start prepares every app (3-5 minutes on top of the ~2 minutes the
   screen is dark). Later boots are faster.
 
+- **Android restarts into iOS by itself:** the kernel crashed; it restarts after 20 s instead of staying on and hot.
+- **After updating this repo the UI is slow, or Wi-Fi/sound are missing:** kernel and Android must come from the same version.
+  Run `image` (or `image51`), `flash-image` **and** `boot-files` again (erases Android's apps and data).
+- **Android 5.1, first start:** dark for up to 10 minutes, and the interface restarts once to set the screen size. If it stays
+  tiny or huge: `adb shell rm /data/local/.t4-firstboot`, then restart Android.
+- **Every app closes at once on a changed 4.4/5.1 image:** `framework-res.apk` and the `EMULATED_STORAGE` lines of the init
+  file must match; build the image again.
+
 ## Getting a shell / adb
 
 The phone appears on the PC as a USB network card (when Android runs and the cable is plugged in) and as a
@@ -52,7 +60,7 @@ adb shell touch /t4/oc-1000   # back on
 ```
 Live, without a reboot: `adb shell /t4/busybox sh /t4/a4-1ghz.sh 800`.
 
-**NAND speed-ups** (`/init.t4.rc`, section `on early-init`, all on by default and verified on the phone:
+**NAND speed-ups** (`/init.t4.rc`, on 5.1 `/init.samsungs5l8930.rc`; section `on early-init`, all on by default and verified on the phone:
 md5 round-trips, 75805 pages with hardware AES, 0 mismatches). Each one can be switched live:
 ```
 adb shell 'echo 0 > /sys/module/t4nand/parameters/write_async'    # pipelined writes on both flash buses
@@ -64,8 +72,9 @@ adb shell 'echo 0 > /sys/module/t4nand/parameters/read_wait'      # reads: 2 = s
 To make a change permanent, edit the `write /sys/module/t4nand/parameters/...` lines in `/init.t4.rc`
 (`adb pull /init.t4.rc`, edit, `adb push init.t4.rc /init.t4.rc`). Details: docs/NAND-DMA-2026-12-14.md.
 
-**Mesa CPU-saving caches** (if something renders wrong): `adb shell setprop debug.mesa.sgx.perf.stcache 0`
-(then `fscache`, then `vsec`), then `adb shell 'stop; start'`. Details: docs/PERF-MESA-2026-12-14.md.
+**GPU driver shortcuts** (if something renders wrong): `adb shell setprop debug.mesa.sgx.perf.opaque 0`
+(then `mul8`, `stcache`, `fscache`, `vsec`), then `adb shell 'stop; start'`. Queued screen flips:
+`adb shell setprop debug.t4.asyncflip 0`, same restart. Details: docs/PERF-2026-12-23.md, docs/PERF-MESA-2026-12-14.md.
 
 ## Wi-Fi does not come up
 
@@ -96,9 +105,10 @@ Edit `/t4/audio/t4-audio-init.sh`: `insmod $D/snd-t4audio.ko` -> `insmod $D/snd-
 **UI defaults** (touch/lock/dial-pad sounds off, 0.5x animations): set once after the first boot by
 `/t4/t4-settings.sh`; change them in Settings. Each UI sound keeps the audio stream open for ~5 s.
 
-## Faster apps: ART (optional, KitKat's experimental runtime)
+## Faster apps on 4.4: ART (optional, KitKat's experimental runtime; 5.1 always uses ART)
 
-Ahead-of-time compiled apps: status bar pull 14 -> 19 fps, home screen 32 -> 35 fps on the test phone.
+Ahead-of-time compiled apps. On the test phone it gave status bar pull 14 -> 19 fps and home screen 32 -> 35 fps (2026-12-15,
+measured before the L2 cache was on). Installing a big app can take minutes.
 The first boot after switching compiles everything (~10-15 minutes, black/looping boot animation: leave it
 on USB power). Needs zram (on by default).
 ```
@@ -108,7 +118,8 @@ adb shell 'setprop persist.sys.dalvik.vm.lib libdvm.so; stop; start'    # back t
 
 ## Sound
 
-Audio always plays on the speaker (no headphone detection). Volume keys work in every app. If there is
+Android 5.1 switches between speaker and headphones by itself. On 4.4 use the **Audio Output** app (no headphone detection).
+Volume keys work in every app. If there is
 no sound at all: `adb shell dmesg | grep -i t4audio` and `adb shell getprop init.svc.t4-audio`.
 
 ## Removing it

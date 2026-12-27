@@ -13,13 +13,20 @@ WANT_IOS=6.1.3
 # Google's Android 4.4.2 SDK system image (armeabi-v7a, revision 5) -- the KitKat this port runs.
 SDK_URL=https://dl.google.com/android/repository/sys-img/android/armeabi-v7a-19_r05.zip
 SDK_SHA256=ca7440cade53d829a8cace857cfad9afaa174c286d1b7a5d139e73cfcfde45d7
-# Optional: Android's ringtones / notification / alarm / UI sounds (KitKat's SDK image has none):
+# Google's Android 5.1.1 SDK system image (armeabi-v7a, revision 2) -- the Lollipop this port runs.
+SDK51_URL=https://dl.google.com/android/repository/sys-img/android/armeabi-v7a-22_r02.zip
+SDK51_SHA256=5d8fd19b18ae70859b9c826b7c642ffe4f728ce253e5f91c883bdb912f3582d4
+# Optional, KitKat only: Android's ringtones / notification / alarm / UI sounds (KitKat's SDK image has none):
 # AOSP frameworks/base/data/sounds at android-4.0.4_r2.1 (Apache-2.0), files listed in image/sounds-list.txt.
 SOUNDS_URL=https://android.googlesource.com/platform/frameworks/base/+archive/refs/tags/android-4.0.4_r2.1/data/sounds.tar.gz
 
 # LwVM partition the whole Android lives on (iOS calls it disk0s1s5, name "Linux").
 LINUX_PART=/dev/rdisk0s1s5
 LINUX_SYS_PART=/dev/rdisk0s1s4        # "LinuxSystem": created by the partition step, unused by this build
+
+# which Android $WORK/stage holds: its OS file (kk44gpu = 4.4.2, lp51 = 5.1.1)
+staged_os() { cat "$WORK/stage/OS" 2>/dev/null || true; }
+os_name() { case "$1" in kk44gpu) echo "Android 4.4.2" ;; lp51) echo "Android 5.1.1" ;; *) echo "unknown Android ($1)" ;; esac; }
 
 say()  { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 info() { printf '   %s\n' "$*"; }

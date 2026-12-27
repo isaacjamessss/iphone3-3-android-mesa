@@ -4,6 +4,8 @@
 /bin/busybox --install -s /bin
 export PATH=/usr/sbin:/bin
 mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs devtmpfs /dev 2>/dev/null
+# USB gadget through configfs: serial + network
+t4-gadget boot
 T=/dev/tty0
 # app boot: CLCD window 0 -> Linux's simplefb (phys 0x0f700000 = bus 0x4f700000)
 [ "$(peek 0x89004044 | cut -d" " -f3)" != 4f700000 ] && peek 0x89004044=0x4f700000 0x8900404c=1 >/dev/null
@@ -17,8 +19,25 @@ ip link set lo up
 #      root/ (ramdisk tree), system.sfs (loop -> /system), data/. No /t4/lp51 or /t4/NFS -> NFS boot.
 insmod /lib/modules/squashfs.ko 2>/dev/null
 insmod /lib/modules/logger.ko 2>/dev/null	# /dev/log/* for Android <= 4.4 (5.x uses logd)
+# boot from the PC when it serves a system (DEVELOPERS.md): NBD export "a" at 192.168.7.1:10809 = an ext4 with /OS +
+# /<OS>/..., like the NAND partition. No USB, no answer or a refused connection: the NAND as always
+nbdroot() {
+  for i in $(seq 40); do [ -e /sys/class/net/usb0 ] && break; sleep 0.25; done
+  ip link set usb0 up; ip addr add 192.168.7.2/24 dev usb0
+  for i in $(seq 12); do [ "$(cat /sys/class/net/usb0/carrier 2>/dev/null)" = 1 ] && break; sleep 0.25; done
+  [ "$(cat /sys/class/net/usb0/carrier 2>/dev/null)" = 1 ] || return 1
+  echo "USB network up: is the PC serving a system?" > $T
+  for i in $(seq 10); do ping -c 1 -W 1 192.168.7.1 >/dev/null 2>&1 && break; done
+  nc -w 2 192.168.7.1 10809 </dev/null 2>/dev/null | head -c 8 | grep -q NBDMAGIC || return 1
+  nbd-client -b 4096 -N a 192.168.7.1 10809 /dev/nbd0 > $T 2>&1 || return 1
+  for p in $(pidof nbd-client); do echo -1000 > /proc/$p/oom_score_adj; done
+  for i in $(seq 20); do [ "$(cat /sys/block/nbd0/size)" != 0 ] && { ln -s /dev/nbd0 /dev/t4data; return 0; }; sleep 0.25; done
+  return 1
+}
+if nbdroot; then echo "PC system on /dev/nbd0: the NAND is not touched" > $T; else
 echo "NAND: scanning the FTL (~30 s)" > $T
 insmod /lib/modules/t4nand.ko autoattach=1 writes=1 apple_flash_allow_write=1
+fi
 for i in $(seq 20); do [ -b /dev/t4data ] && break; sleep 0.5; done
 # which Android: /t4/OS names a directory /t4/<OS>/{root,system.sfs,data} (default kk44, else lp51)
 if [ -b /dev/t4data ] && mount -t ext4 -o noatime /dev/t4data /t4 && [ ! -e /t4/NFS ] && {
@@ -46,6 +65,20 @@ if [ -b /dev/t4data ] && mount -t ext4 -o noatime /dev/t4data /t4 && [ ! -e /t4/
     ip link set usb0 up; ip addr add 192.168.7.2/24 dev usb0 ) 
   # boot log on the NAND (Android init runs it; see /bootlog.sh)
   mkdir -p /newroot/t4; cp /bootlog.sh /newroot/t4/bootlog.sh; chmod 755 /newroot/t4/bootlog.sh
+  # Android's gadget switching (adb over USB FunctionFS, MTP): this initrd's copy every boot
+  cp /usr/sbin/t4-gadget /newroot/t4/t4-gadget.sh; chmod 755 /newroot/t4/t4-gadget.sh
+  # lean kernel (2026-12-23): Android loads its modules from /t4/*.ko, maybe built for another kernel. The ones for
+  # this kernel (/lean) go to /t4/lean and are bind-mounted over them for this boot
+  if [ -d /lean ]; then
+    mkdir -p /newroot/t4/lean
+    (cd /lean && find . -name '*.ko') | while read f; do
+      n=$(basename $f)
+      cmp -s /lean/$f /newroot/t4/lean/$n || { cp /lean/$f /newroot/t4/lean/$n.tmp && mv /newroot/t4/lean/$n.tmp /newroot/t4/lean/$n; }
+      chmod 644 /newroot/t4/lean/$n
+      [ -f /newroot/t4/$f ] && mount --bind /newroot/t4/lean/$n /newroot/t4/$f || echo "lean: no /t4/$f" > $T
+    done
+    echo "lean kernel modules in place" > $T
+  fi
   grep -q t4-bootlog /newroot/init.t4.rc || printf '\nservice t4-bootlog /t4ram/busybox sh /t4/bootlog.sh\n    class core\n    user root\n    group root\n' >> /newroot/init.t4.rc
   sync
   echo "switching to Android (NAND)" > $T

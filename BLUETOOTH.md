@@ -4,7 +4,10 @@ The normal install sets up Bluetooth, so there's nothing extra to download or co
 cuts the chip's patch out of your phone's own iOS (`/usr/sbin/BlueTool`, iOS 6.1.3) and gives Android your
 phone's Bluetooth address.
 
-Tested 2026-12-16: scanning, pairing, **A2DP audio** (wireless headphones and speakers) and switching Bluetooth
+**Android 5.1:** switching on and finding devices worked on the test phone (2026-12-23); pairing and music have **not been
+confirmed** there yet. The rest of this page is about Android 4.4.
+
+Tested on 4.4, 2026-12-16: scanning, pairing, **A2DP audio** (wireless headphones and speakers) and switching Bluetooth
 off and on again.
 
 ## Using it (on the phone)
@@ -39,11 +42,16 @@ The new value applies within about 2 seconds while music plays.
 
 ## How it works (developers)
 
+- **Android 5.1** uses the same module, patch and `t4-bt.sh` with the stack of the Nexus 7 2012's 5.1.1 image (nakasi LMY47V)
+  in `lollipop/system`: `bluetooth.default.so`, `audio.a2dp.default.so`, `libbluetooth_jni.so`, `libbt-vendor.so` and
+  `Bluetooth.apk` (signed with the AOSP test key). The phone shows up as "iPhone4". No volume boost. The Nexus 4's 5.1.1 stack does not work: it is built for a CPU
+  with `sdiv`, which the Cortex-A8 does not have.
+
 - **Chip:** BCM4329C0 Bluetooth core (ROM "BCM4329C0", HCI 2.1+EDR) on the A4's **uart3** (0x82800000, VIC0
   IRQ 0x19), H4 at 3 Mbaud. Pins (from Apple's device tree): BT_RST_N = GPIO 0x100 (pin register 0xBFA00020,
   active low), BT_WAKE = GPIO 0x007 (0xBFA0001C), uart3 RTS = GPIO 0x800 (0xBFA00100). It shares power with
   Wi-Fi, so it needs no PMU writes.
-- **Kernel:** `kernel/out-of-tree/t4bt` (`android/t4/t4bt.ko`, loaded in `init.t4.rc` early-init) adds the uart3
+- **Kernel:** `kernel/out-of-tree/t4bt` (`boot/initrd/lean/t4bt.ko`, `/t4/t4bt.ko` on the phone, loaded in `init.t4.rc` early-init) adds the uart3
   node to the live device tree (`samsung_tty`, "apple,s5l-uart" -> `/dev/ttySAC1`), a fixed 100 MHz UART clock,
   sets the RTS pin to its UART function, and registers an rfkill switch. It also hooks the port's
   startup/shutdown: **opening the tty resets the chip** (fresh at 115200) and closing it holds the chip in reset.

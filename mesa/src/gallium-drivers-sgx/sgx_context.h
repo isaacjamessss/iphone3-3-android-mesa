@@ -202,6 +202,17 @@ struct sgx_pipe_shader {
     * rt_blend and rt_blend_color say; the compiler's rt_packed), the sop2
     * epilogue left out.  reads_tile: it does read the tile (pass type) */
    uint8_t rt_srgb;
+   /* 535: the colour is one texel's R, G, B with a constant 1 for alpha
+    * (texel_alpha_one), and this variant writes the texel's own alpha there,
+    * a plain copy of the texel; the draw's epilogue puts the 1 in
+    * (sgxws_blend.alpha1) */
+   bool alpha_one, pass_alpha;
+   /* 535: the colour is a texel times this varying (its slot; 0: isn't),
+    * multiplied in 8 bits in the mul8 variant, when the varying is a UNORM
+    * attribute the vertex shader hands on (vertex: pass_attr, by slot, 1 +
+    * the attribute) */
+   uint8_t mul_slot, pass_attr[VARYING_SLOT_MAX];
+   bool mul8;
    /* for lines: without its discards (drop_discards) */
    bool no_discard;
    bool reads_tile;
@@ -334,6 +345,7 @@ struct sgx_context {
       unsigned rt_index, rt_plane;
       bool lines;
       void *out;
+      const void *vs, *velems;
    } fs_memo;
    struct {
       uint32_t gen;

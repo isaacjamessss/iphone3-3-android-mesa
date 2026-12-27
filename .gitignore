@@ -8,3 +8,4 @@
 /wifi/supplicant/out/
 __pycache__/
 *.pyc
+/lollipop/out/

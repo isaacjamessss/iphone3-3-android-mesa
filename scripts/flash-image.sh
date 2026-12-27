@@ -6,19 +6,23 @@
 #    placeholder 02:1a:11:00:00:01). Both stay on your PC and phone.
 #    Same for Bluetooth: the chip's patch (BCM43291A0, 17062 bytes) is cut out of iOS's /usr/sbin/BlueTool,
 #    and the phone's own Bluetooth address is used (REAL_MAC=0: Android picks a random one).
-# 3. builds an ext4 image of exactly the partition's size from $WORK/stage (./install.sh image)
+# 3. builds an ext4 image of exactly the partition's size from $WORK/stage (image or image51)
 # 4. iOS writes it to the partition (t4-sparseput, only the used blocks, ~5 MB/s) and verifies it.
 #    This ERASES what was on the Linux partition (an older Android install and its data). iOS itself
 #    and its partitions are not touched.
 #
 # Testing without a phone: DRY_RUN=1 PART_BYTES=<size> FW_DIR=<dir with uno.bin + uno.txt> builds
 # the image (and the sparse stream) but does not connect to anything. Add BlueTool (iOS 6.1.3) to FW_DIR
-# to include the Bluetooth patch.
+# to include the Bluetooth patch. KEEP_IMG=1 keeps the plain ext4 image ($WORK/linuxdata.img) as well.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
-for t in mke2fs e2fsck python3 fakeroot; do need "$t" "see ./install.sh check"; done
+for t in mke2fs e2fsck debugfs python3 fakeroot; do need "$t" "see ./install.sh check"; done
 ST=$WORK/stage
-[ -d "$ST/kk44gpu/system" ] && [ -f "$FR_STATE" ] || die "run ./install.sh image first"
+OS=$(staged_os)                       # which Android 'image' / 'image51' built: its folder in the stage
+[[ "$OS" =~ ^(kk44gpu|lp51)$ ]] && [ -d "$ST/$OS/system" ] && [ -f "$FR_STATE" ] ||
+    die "run ./install.sh image (Android 4.4) or ./install.sh image51 (Android 5.1) first"
+A=$ST/$OS
+say "Android to install: $(os_name "$OS")"
 
 FW_SHA_TESTED=5f69434307ea5c9b96814ed14766b789bbd1861dc30e923b2e1a2d88b32c9338   # BCM4329 4.221.90.5
 PLACEHOLDER_MAC=02:1a:11:00:00:01
@@ -65,10 +69,10 @@ grep -v '^macaddr=' "$FWD/nvram.base" > "$FWD/nvram.txt"
 [ -z "$(tail -c1 "$FWD/nvram.txt")" ] || echo >> "$FWD/nvram.txt"
 echo "macaddr=$MAC" >> "$FWD/nvram.txt"
 [ "$MAC" = "$PLACEHOLDER_MAC" ] && info "Wi-Fi MAC: placeholder $MAC" || info "Wi-Fi MAC: the phone's own (kept only in $WORK and on the phone)"
-fr sh -c "mkdir -p '$ST/kk44gpu/system/etc/firmware' && chown 0:0 '$ST/kk44gpu/system/etc/firmware' &&
-    chmod 755 '$ST/kk44gpu/system/etc/firmware' &&
-    cp '$FWD/fw_bcm4329.bin' '$FWD/nvram.txt' '$ST/kk44gpu/system/etc/firmware/' &&
-    chown 0:0 '$ST/kk44gpu/system/etc/firmware/'* && chmod 644 '$ST/kk44gpu/system/etc/firmware/'*"
+fr sh -c "mkdir -p '$A/system/etc/firmware' && chown 0:0 '$A/system/etc/firmware' &&
+    chmod 755 '$A/system/etc/firmware' &&
+    cp '$FWD/fw_bcm4329.bin' '$FWD/nvram.txt' '$A/system/etc/firmware/' &&
+    chown 0:0 '$A/system/etc/firmware/'* && chmod 644 '$A/system/etc/firmware/'*"
 
 # ---- Bluetooth patch (BCM43291A0) from the phone's iOS ---------------------------------------------
 # iOS 6.1.3 BlueTool carries the patch for this phone's chip (BCM4329C0 ROM, 37.4 MHz clock) at a fixed
@@ -87,11 +91,11 @@ if [ -s "$BTD/BlueTool" ]; then
     rm -f "$BTD/BlueTool"
 fi
 if [ -s "$BTD/BCM4329C0.hcd" ] && [ "$(sha256sum < "$BTD/BCM4329C0.hcd" | cut -d' ' -f1)" = "$BT_SHA" ]; then
-    fr sh -c "cp '$BTD/BCM4329C0.hcd' '$ST/kk44gpu/system/etc/firmware/' &&
-        chown 0:0 '$ST/kk44gpu/system/etc/firmware/BCM4329C0.hcd' && chmod 644 '$ST/kk44gpu/system/etc/firmware/BCM4329C0.hcd'"
+    fr sh -c "cp '$BTD/BCM4329C0.hcd' '$A/system/etc/firmware/' &&
+        chown 0:0 '$A/system/etc/firmware/BCM4329C0.hcd' && chmod 644 '$A/system/etc/firmware/BCM4329C0.hcd'"
     info "patch copied from iOS BlueTool (the tested iOS 6.1.3 version)"
 else
-    fr rm -f "$ST/kk44gpu/system/etc/firmware/BCM4329C0.hcd"
+    fr rm -f "$A/system/etc/firmware/BCM4329C0.hcd"
     warn "no Bluetooth patch (BlueTool missing or not iOS 6.1.3's): Bluetooth will turn on but find no devices. Everything else will work."
 fi
 BTADDR=""
@@ -99,9 +103,9 @@ if [ "${DRY_RUN:-0}" != 1 ] && [ "${REAL_MAC:-1}" = 1 ]; then
     m=$(ideviceinfo -k BluetoothAddress 2>/dev/null | tr 'A-F' 'a-f' || true)
     [[ "$m" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] && BTADDR=$m
 fi
-fr sh -c "sed -i '/^persist.service.bdroid.bdaddr=/d' '$ST/kk44gpu/root/default.prop'"
+fr sh -c "sed -i '/^persist.service.bdroid.bdaddr=/d' '$A/root/default.prop'"
 if [ -n "$BTADDR" ]; then
-    fr sh -c "echo 'persist.service.bdroid.bdaddr=$BTADDR' >> '$ST/kk44gpu/root/default.prop'"
+    fr sh -c "echo 'persist.service.bdroid.bdaddr=$BTADDR' >> '$A/root/default.prop'"
     info "Bluetooth address: the phone's own (kept only in $WORK and on the phone)"
 else
     info "Bluetooth address: Android picks a random one"
@@ -116,9 +120,14 @@ head -c "$SIZE" /dev/zero | tr '\0' '\245' > "$IMG"
 # ext4 features the phone's kernel and the earlier 3.0 kernel both accept (same as the tested image)
 fr mke2fs -q -F -t ext4 -b 4096 -O '^metadata_csum,^metadata_csum_seed,^orphan_file,^64bit,^huge_file' -J size=32 \
     -E lazy_itable_init=0,lazy_journal_init=0,nodiscard -L t4data -d "$ST" "$IMG"
+if [ "$OS" = lp51 ]; then             # run-as (debugging apps) gets its rights from a file capability: setuid + setgid
+    printf '\x01\x00\x00\x02\xc0\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' > "$WORK/run-as.cap"
+    debugfs -w -R "ea_set -f $WORK/run-as.cap /lp51/system/bin/run-as security.capability" "$IMG" 2>/dev/null
+    rm -f "$WORK/run-as.cap"
+fi
 e2fsck -fn "$IMG" >/dev/null || die "the new ext4 image does not check clean"
 python3 -I "$REPO/image/mksparse.py" "$IMG" "$SP"
-rm -f "$IMG"
+[ "${KEEP_IMG:-0}" = 1 ] || rm -f "$IMG"
 
 if [ "${DRY_RUN:-0}" = 1 ]; then
     say "DRY_RUN: image built ($SP), nothing sent to a phone."
@@ -126,8 +135,8 @@ if [ "${DRY_RUN:-0}" = 1 ]; then
 fi
 
 # ---- write it from iOS ----------------------------------------------------------------------------
-say "Ready to write Android to the phone's Linux partition ($LINUX_PART)"
-info "This ERASES the Linux partition (an older Android and its apps/data). iOS is not touched."
+say "Ready to write $(os_name "$OS") to the phone's Linux partition ($LINUX_PART)"
+info "This ERASES the Linux partition (an older Android and its apps/data, 4.4 or 5.1). iOS is not touched."
 ask "Write it now?" || { echo "Stopped: nothing written. ($SP is kept; run this step again.)"; exit 1; }
 info "writing (~3 minutes; keep the phone plugged in and awake)..."
 iosh "/var/root/mt/t4-sparseput write $LINUX_PART" < "$SP" > "$WORK/write.log" 2>&1 ||
@@ -139,4 +148,4 @@ iosh "/var/root/mt/t4-sparseput verify $LINUX_PART" < "$SP" > "$WORK/verify.log"
 tail -1 "$WORK/verify.log"
 iosh 'sync; sync'
 rm -f "$SP"
-say "Android is on the phone. Next: ./install.sh boot-files"
+say "$(os_name "$OS") is on the phone. Next: ./install.sh boot-files"

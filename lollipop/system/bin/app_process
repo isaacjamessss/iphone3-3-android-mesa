@@ -1,0 +1,4 @@
+#!/t4/busybox sh
+# the SDK image's libhardware_legacy has empty wpa_ctrl_* stubs: libt4wpa.so (src/wpactl.c) must come first
+export LD_PRELOAD=/system/lib/libt4wpa.so
+exec /system/bin/app_process32 "$@"

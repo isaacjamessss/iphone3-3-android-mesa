@@ -2,6 +2,9 @@
 # build-android.sh -- rebuild the Android (KitKat, API 19, armv7) Mesa that runs the SGX535:
 #   libgallium-26.2.5.so (sgx gallium driver + its compiler), libEGL_sgxmesa.so, libdrm.so
 # from the official Mesa 26.2.5 release + mesa-26.2.5-sgx.patch, with the Android NDK r23c.
+# Built like the shipped library: Thumb-2 at -O2, with the functions the phone runs most (hot-order.txt, from
+# profiles of games on the phone, hottest first) next to each other. The A4's 32 KB instruction cache likes that:
+# 369 -> 317 us of CPU per draw against ARM code at -O3 (docs/PERF-2026-12-23.md). OPT=3 THUMB=0: the old way.
 # Output (stripped): build/out/ ; copy into ../android/gpu/lib/ to ship them, or push one to a running
 # phone with ../gltests/scripts/libdeploy.sh (see DEVELOPERS.md).
 #
@@ -47,6 +50,8 @@ fi
 # bionic API 19 gaps (open_memstream, pthread_barrier, ...): force-included header + one object
 CC="$T/armv7a-linux-androideabi19-clang"
 "$CC" -O2 -fPIC -mcpu=cortex-a8 -mfpu=neon -c "$H/android19/compat/t4compat.c" -o t4compat.o
+TH=", '-mthumb'"; [ "${THUMB:-1}" = 1 ] || TH=""
+ORDER="'-Wl,--symbol-ordering-file=$H/hot-order.txt', '-Wl,--no-warn-symbol-ordering'"
 cat > cross.ini <<EOF
 [binaries]
 c = '$CC'
@@ -57,10 +62,10 @@ strip = '$T/llvm-strip'
 pkg-config = 'pkg-config'
 
 [built-in options]
-c_args = ['-mcpu=cortex-a8', '-mfpu=neon']
-c_link_args = ['$B/t4compat.o', '-llog']
-cpp_args = ['-mcpu=cortex-a8', '-mfpu=neon']
-cpp_link_args = ['-static-libstdc++', '$B/t4compat.o', '-llog']
+c_args = ['-mcpu=cortex-a8', '-mfpu=neon'$TH]
+c_link_args = ['$B/t4compat.o', '-llog', $ORDER$TH]
+cpp_args = ['-mcpu=cortex-a8', '-mfpu=neon'$TH]
+cpp_link_args = ['-static-libstdc++', '$B/t4compat.o', '-llog', $ORDER$TH]
 
 [properties]
 pkg_config_libdir = ['/nonexistent']
@@ -72,7 +77,7 @@ cpu = 'armv7'
 endian = 'little'
 EOF
 
-[ -d android19/meson-info ] || meson setup android19 mesa-$V --cross-file cross.ini --buildtype=release \
+[ -d android19/meson-info ] || meson setup android19 mesa-$V --cross-file cross.ini --buildtype=release -Doptimization=${OPT:-2} \
   --prefix=/system --libdir=lib \
   -Dplatforms= -Degl-native-platform=surfaceless -Dglx=disabled -Dgallium-drivers=sgx -Dvulkan-drivers= \
   -Dopengl=false -Dglvnd=disabled -Dgles1=enabled -Dgles2=enabled -Degl=enabled -Dgbm=disabled -Dllvm=disabled \
@@ -84,6 +89,6 @@ ninja -C android19
 mkdir -p out
 for f in android19/src/gallium/targets/dri/libgallium-$V.so android19/src/egl/libEGL_sgxmesa.so \
          android19/subprojects/libdrm-*/libdrm.so; do
-    "$T/llvm-strip" --strip-unneeded -o "out/$(basename "$f")" "$f"
+    "$T/llvm-strip" --strip-all -o "out/$(basename "$f")" "$f"
 done
 ls -la out

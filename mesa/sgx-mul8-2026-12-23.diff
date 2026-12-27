@@ -1,0 +1,370 @@
+--- a/src/sgx/compiler/sgx_compile.c
++++ b/src/sgx/compiler/sgx_compile.c
+@@ -5200,6 +5200,40 @@
+           a->op == nir_op_f2fmp || a->op == nir_op_mov;
+ }
+ 
++/* the colour is texel * varying, vec4s as they are (opts->mul8): emit_texel
++ * leaves the texel's bytes alone, emit_color multiplies them */
++static void
++find_colour_product(struct sgx_ctx *c, nir_def *end, nir_alu_instr *mul)
++{
++   if (mul->def.num_components != 4)
++      return;
++   for (unsigned i = 0; i < 2; i++)
++      for (unsigned k = 0; k < 4; k++)
++         if (mul->src[i].swizzle[k] != k)
++            return;
++   for (unsigned i = 0; i < 2; i++) {
++      nir_def *t = mul->src[i].src.ssa, *x = mul->src[!i].src.ssa;
++      nir_instr *p = nir_def_instr(t), *q = nir_def_instr(x);
++
++      if (p->type != nir_instr_type_tex || q->type != nir_instr_type_intrinsic ||
++          !list_is_singular(&t->uses) || nir_def_used_by_if(t))
++         continue;
++      nir_tex_instr *tex = nir_instr_as_tex(p);
++      nir_intrinsic_op op = nir_instr_as_intrinsic(q)->intrinsic;
++
++      if (tex->op != nir_texop_tex || tex->def.num_components != 4 ||
++          raw_unit(c, tex->texture_index) || x->num_components != 4 ||
++          x->bit_size != 32 ||
++          (op != nir_intrinsic_load_interpolated_input &&
++           op != nir_intrinsic_load_input))
++         continue;
++      c->colour_end = end;
++      c->colour_tex = tex;
++      c->colour_mul = &mul->src[!i].src;
++      return;
++   }
++}
++
+ static void
+ find_colour_source(struct sgx_ctx *c, nir_function_impl *impl)
+ {
+@@ -5261,6 +5295,10 @@
+       if (p->type != nir_instr_type_alu || nconv == ARRAY_SIZE(conv))
+          return;
+       nir_alu_instr *a = nir_instr_as_alu(p);
++      if (a->op == nir_op_fmul && c->opts->mul8) {
++         find_colour_product(c, end, a);
++         return;
++      }
+       if (!plain_vec4(a))
+          return;
+       conv[nconv++] = a;
+@@ -5818,6 +5856,56 @@
+       emit_feedback(c);
+       return;
+    }
++   if (c->has_colour_raw && c->colour_mul) {
++      /* the varying to U8 in the texel's byte order (pck.u8.f32, two
++       * channels each), one byte multiply (sopwm c1 = s2, c2 = zero), and
++       * the bytes in BGRA order if they aren't */
++      nir_legacy_src ls = nir_legacy_chase_src(c->colour_mul);
++      unsigned e = MAX2(c->n_pa_inputs, 1);
++      bool bgra = c->colour_raw_bgra;
++      struct sgx_ref x[4], s[2];
++
++      for (unsigned k = 0; k < 4; k++)
++         x[k] = src_comp(c, &ls, k);
++      for (unsigned h = 0; h < 2; h++) {
++         /* D, g, r [dmask=6], D, b, a [dmask=9] as the f32 colour below;
++          * RGBA: r and b trade places */
++         struct sgx_ins *p = ins_alloc(c, SGX_INS_ALU, SGX_OP_PCK_U8_F32);
++
++         p->nops = 3;
++         p->op[0] = ref(SGX_F_PA, e);
++         p->op[1] = h ? x[bgra ? 2 : 0] : x[1];
++         p->op[2] = h ? x[3] : x[bgra ? 0 : 2];
++         fld(p, SGX_FLD_DMASK, h ? 9 : 6);
++         fld(p, SGX_FLD_SCALE, 1);
++         emit(c, p);
++      }
++      s[0] = c->colour_raw;
++      s[1] = ref(SGX_F_PA, e);
++      static const int f[] = {SGX_FLD_C1,  6, SGX_FLD_C2,  0,
++                              SGX_FLD_COP, 0, SGX_FLD_AOP, 0};
++      c10_sop(c, SGX_OP_SOPWM, ref(SGX_F_PA, e), s, 2, f, 4);
++      c->colour_pa = e;
++      if (!bgra) {
++         static const uint8_t lane[2][2] = {{2, 1}, {0, 3}};
++
++         c->colour_pa = e + 1;
++         for (unsigned h = 0; h < 2; h++) {
++            struct sgx_ins *p = ins_alloc(c, SGX_INS_ALU, SGX_OP_PCK_U8_U8);
++
++            p->nops = 3;
++            p->op[0] = ref(SGX_F_PA, e + 1);
++            for (unsigned j = 0; j < 2; j++) {
++               p->op[1 + j] = ref(SGX_F_PA, e);
++               p->op[1 + j].lane = lane[h][j];
++            }
++            fld(p, SGX_FLD_DMASK, h ? 12 : 3);
++            emit(c, p);
++         }
++      }
++      emit_feedback(c);
++      return;
++   }
+    if (c->has_colour_raw && c->colour_raw_bgra) {
+       /* already in the colour's byte order: its register is the colour */
+       c->colour_pa = c->colour_raw.n;
+--- a/src/sgx/compiler/sgx_compiler.h
++++ b/src/sgx/compiler/sgx_compiler.h
+@@ -137,6 +137,10 @@
+     * conversion. Only output 0 so far. A load_output of output 0 reads the
+     * tile's word in o0, for a blend the driver writes in NIR */
+    uint8_t rt_packed;
++   /* fragment: a colour that is a texel times a vec4 varying is multiplied
++    * in 8 bits (one sopwm) instead of f32 channel by channel. Only for a
++    * varying known to lie in [0, 1] (the driver checks) */
++   bool mul8;
+ };
+ 
+ /* nir_tex_instr.backend_flags: a texelFetch lowered to txl (the driver's
+--- a/src/sgx/compiler/sgx_priv.h
++++ b/src/sgx/compiler/sgx_priv.h
+@@ -238,6 +238,7 @@
+     * uniform's constant number (-1 none) */
+    struct nir_def *colour_end;
+    struct nir_tex_instr *colour_tex;
++   struct nir_src *colour_mul; /* times this vec4 varying (opts->mul8) */
+    int colour_k;
+    /* emit_color: the raw RGBA8 texel register / the packed literal slot */
+    bool has_colour_raw, has_colour_packed;
+--- a/src/gallium/drivers/sgx/sgx_program.c
++++ b/src/gallium/drivers/sgx/sgx_program.c
+@@ -1658,6 +1658,124 @@
+    return progress;
+ }
+ 
++/* d through moves and precision conversions of a whole vec4 */
++static nir_def *
++whole_vec4(nir_def *d)
++{
++   while (d->num_components == 4 &&
++          nir_def_instr(d)->type == nir_instr_type_alu) {
++      nir_alu_instr *a = nir_instr_as_alu(nir_def_instr(d));
++
++      if (a->op != nir_op_mov && a->op != nir_op_f2f16 &&
++          a->op != nir_op_f2fmp && a->op != nir_op_f2f32)
++         break;
++      for (unsigned k = 0; k < 4; k++)
++         if (a->src[0].swizzle[k] != k)
++            return NULL;
++      d = a->src[0].src.ssa;
++   }
++   return d->num_components == 4 ? d : NULL;
++}
++
++/* the shader input (vec4, whole) d is a load of, or NULL */
++static nir_variable *
++input_vec4(nir_def *d)
++{
++   nir_intrinsic_instr *in;
++
++   if (!d || !(d = whole_vec4(d)) ||
++       nir_def_instr(d)->type != nir_instr_type_intrinsic)
++      return NULL;
++   in = nir_instr_as_intrinsic(nir_def_instr(d));
++   if (in->intrinsic != nir_intrinsic_load_deref)
++      return NULL;
++   nir_deref_instr *dr = nir_src_as_deref(in->src[0]);
++
++   return dr->deref_type == nir_deref_type_var &&
++                dr->var->data.mode == nir_var_shader_in
++             ? dr->var
++             : NULL;
++}
++
++/* the varying slot v when output 0 is texel * v; 0 otherwise */
++static unsigned
++texel_times_varying(nir_shader *nir)
++{
++   nir_variable *out = colour_output(nir), *v = NULL;
++   unsigned stores = 0;
++
++   nir_foreach_block (block, nir_shader_get_entrypoint(nir)) {
++      nir_foreach_instr (instr, block) {
++         if (!out || instr->type != nir_instr_type_intrinsic)
++            continue;
++         nir_intrinsic_instr *st = nir_instr_as_intrinsic(instr);
++
++         if (st->intrinsic != nir_intrinsic_store_deref ||
++             nir_deref_instr_get_variable(nir_src_as_deref(st->src[0])) != out)
++            continue;
++         stores++;
++         if (nir_intrinsic_write_mask(st) != 0xf)
++            return 0;
++         nir_def *d = whole_vec4(st->src[1].ssa);
++
++         if (!d || nir_def_instr(d)->type != nir_instr_type_alu)
++            return 0;
++         nir_alu_instr *m = nir_instr_as_alu(nir_def_instr(d));
++
++         if (m->op != nir_op_fmul)
++            return 0;
++         for (unsigned i = 0; i < 2; i++)
++            for (unsigned k = 0; k < 4; k++)
++               if (m->src[i].swizzle[k] != k)
++                  return 0;
++         for (unsigned i = 0; i < 2 && !v; i++) {
++            nir_def *t = whole_vec4(m->src[i].src.ssa);
++
++            if (t && nir_def_instr(t)->type == nir_instr_type_tex)
++               v = input_vec4(m->src[!i].src.ssa);
++         }
++      }
++   }
++   return stores == 1 && v && v->data.location >= VARYING_SLOT_COL0
++             ? v->data.location
++             : 0;
++}
++
++/* vertex: which outputs are an attribute as it came */
++static void
++find_pass_attrs(nir_shader *nir, uint8_t *pass)
++{
++   uint8_t stores[VARYING_SLOT_MAX] = {0};
++
++   memset(pass, 0, VARYING_SLOT_MAX);
++   nir_foreach_function_impl (impl, nir) {
++      nir_foreach_block (block, impl) {
++         nir_foreach_instr (instr, block) {
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++            nir_intrinsic_instr *st = nir_instr_as_intrinsic(instr);
++
++            if (st->intrinsic != nir_intrinsic_store_deref)
++               continue;
++            nir_deref_instr *dr = nir_src_as_deref(st->src[0]);
++            nir_variable *o = nir_deref_instr_get_variable(dr);
++
++            if (!o || o->data.mode != nir_var_shader_out ||
++                (unsigned)o->data.location >= VARYING_SLOT_MAX)
++               continue;
++            nir_variable *a = dr->deref_type == nir_deref_type_var &&
++                                    nir_intrinsic_write_mask(st) == 0xf
++                                 ? input_vec4(st->src[1].ssa)
++                                 : NULL;
++            unsigned l = o->data.location;
++
++            /* one store only: a second makes it something else */
++            pass[l] = !stores[l]++ && a ? a->data.driver_location + 1 : 0;
++         }
++      }
++   }
++}
++
+ /* Output 0 is vec4(texel.rgb, 1.0), the three channels of one sample as they
+  * come (or converted alike): with apply, the texel's alpha replaces the 1.
+  * SurfaceFlinger's opaque layers are drawn so, and the 1 alone kept the texel
+@@ -2464,8 +2582,15 @@
+          nir_print_shader(nir, stderr);
+       }
+    }
+-   if (!vertex && screen->core && screen->core->forms == SGX_FORMS_535)
+-      so->alpha_one = texel_alpha_one(nir, so->pass_alpha);
++   if (screen->core && screen->core->forms == SGX_FORMS_535) {
++      if (vertex) {
++         find_pass_attrs(nir, so->pass_attr);
++      } else {
++         so->alpha_one = texel_alpha_one(nir, so->pass_alpha);
++         so->mul_slot = texel_times_varying(nir);
++         opts.mul8 = so->mul8;
++      }
++   }
+    if (sgx_compile(nir, &opts, &vary, &out)) {
+       fprintf(stderr, "sgx: %s shader did not compile:\n%s\n",
+               vertex ? "vertex" : "fragment", out.log ? out.log : "");
+@@ -3339,9 +3464,20 @@
+ 
+       pass_alpha = !rb->blend_enable && (rb->colormask & need) == need;
+    }
++   /* texel * varying in 8 bits, the varying a UNORM attribute untouched */
++   bool mul8 = false;
++
++   if (fs->mul_slot && ctx->vs && ctx->velems && fs->discard_pa < 0 &&
++       fs->depth_pa < 0 && !lines && !rt_int && !rt_target && !rt_srgb &&
++       SGX_PERF_SWITCH("SGX_PERF_MUL8", true)) {
++      unsigned a = ctx->vs->pass_attr[fs->mul_slot];
++
++      mul8 = a && a <= ctx->velems->num_elements &&
++             util_format_is_unorm(ctx->velems->elements[a - 1].src_format);
++   }
+    if (!tex_key_of(fs->nir, fs->dep_lod_units, ctx->views, ctx->samplers,
+                    &k) &&
+-       !rt_int && !rt_target && !rt_srgb && !lines && !pass_alpha)
++       !rt_int && !rt_target && !rt_srgb && !lines && !pass_alpha && !mul8)
+       return fs;
+    for (unsigned i = 0; i < ARRAY_SIZE(fs->variants_srgb); i++) {
+       if (fs->variants_srgb[i] && tex_key_is(fs->variants_srgb[i], &k) &&
+@@ -3350,6 +3486,7 @@
+           fs->variants_srgb[i]->rt_srgb == rt_srgb &&
+           fs->variants_srgb[i]->no_discard == lines &&
+           fs->variants_srgb[i]->pass_alpha == pass_alpha &&
++          fs->variants_srgb[i]->mul8 == mul8 &&
+           !memcmp(&fs->variants_srgb[i]->rt_blend, &rt_blend,
+                   sizeof(rt_blend)) &&
+           !memcmp(fs->variants_srgb[i]->rt_blend_color, rt_blend_color,
+@@ -3370,6 +3507,7 @@
+    (*slot)->rt_srgb = rt_srgb;
+    (*slot)->no_discard = lines;
+    (*slot)->pass_alpha = pass_alpha;
++   (*slot)->mul8 = mul8;
+    memcpy(&(*slot)->rt_blend, &rt_blend, sizeof(rt_blend));
+    memcpy((*slot)->rt_blend_color, rt_blend_color, sizeof(rt_blend_color));
+    if (k.lod_ctl)
+@@ -3424,7 +3562,8 @@
+ 
+    if (ctx->fs_memo.out && ctx->fs_memo.gen == ctx->fs_gen &&
+        ctx->fs_memo.fs == fs && ctx->fs_memo.rt_index == ctx->rt_index &&
+-       ctx->fs_memo.rt_plane == ctx->rt_plane && ctx->fs_memo.lines == lines)
++       ctx->fs_memo.rt_plane == ctx->rt_plane && ctx->fs_memo.lines == lines &&
++       ctx->fs_memo.vs == ctx->vs && ctx->fs_memo.velems == ctx->velems)
+       return ctx->fs_memo.out;
+    v = fs_for(ctx, fs, lines);
+    ctx->fs_memo.gen = ctx->fs_gen;
+@@ -3432,6 +3571,8 @@
+    ctx->fs_memo.rt_index = ctx->rt_index;
+    ctx->fs_memo.rt_plane = ctx->rt_plane;
+    ctx->fs_memo.lines = lines;
++   ctx->fs_memo.vs = ctx->vs;
++   ctx->fs_memo.velems = ctx->velems;
+    ctx->fs_memo.out = v;
+    return v;
+ }
+--- a/src/gallium/drivers/sgx/sgx_context.h
++++ b/src/gallium/drivers/sgx/sgx_context.h
+@@ -207,6 +207,12 @@
+     * a plain copy of the texel; the draw's epilogue puts the 1 in
+     * (sgxws_blend.alpha1) */
+    bool alpha_one, pass_alpha;
++   /* 535: the colour is a texel times this varying (its slot; 0: isn't),
++    * multiplied in 8 bits in the mul8 variant, when the varying is a UNORM
++    * attribute the vertex shader hands on (vertex: pass_attr, by slot, 1 +
++    * the attribute) */
++   uint8_t mul_slot, pass_attr[VARYING_SLOT_MAX];
++   bool mul8;
+    /* for lines: without its discards (drop_discards) */
+    bool no_discard;
+    bool reads_tile;
+@@ -339,6 +345,7 @@
+       unsigned rt_index, rt_plane;
+       bool lines;
+       void *out;
++      const void *vs, *velems;
+    } fs_memo;
+    struct {
+       uint32_t gen;
+--- a/src/gallium/drivers/sgx/sgx_state.c
++++ b/src/gallium/drivers/sgx/sgx_state.c
+@@ -327,6 +327,8 @@
+       return NULL;
+    so->num_elements = num_elements;
+    memcpy(so->elements, elements, num_elements * sizeof(*elements));
++   /* it may sit where a deleted one did, which fs_memo remembers by address */
++   sgx_context(pctx)->fs_gen++;
+    return so;
+ }
+ 

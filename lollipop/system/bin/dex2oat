@@ -1,0 +1,3 @@
+#!/t4/busybox sh
+# our zygote runs with -Xnorelocate; dex2oat must too, or it crashes without a relocated boot.art
+exec /system/bin/dex2oat.real "$@" --runtime-arg -Xnorelocate

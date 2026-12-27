@@ -327,6 +327,8 @@ sgx_create_vertex_elements(struct pipe_context *pctx, unsigned num_elements,
       return NULL;
    so->num_elements = num_elements;
    memcpy(so->elements, elements, num_elements * sizeof(*elements));
+   /* it may sit where a deleted one did, which fs_memo remembers by address */
+   sgx_context(pctx)->fs_gen++;
    return so;
 }
 

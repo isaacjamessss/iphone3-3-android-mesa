@@ -9,7 +9,9 @@ cat <<'EOF'
   3. The screen goes DARK. Leave it: after about 2 minutes it wakes up by itself
      (pressing Home once, 3-5 seconds after it went dark, wakes it sooner).
   4. The FIRST boot takes 3-5 minutes more (Android prepares its apps). Later boots: ~2 minutes.
-     The boot animation plays until the lock screen appears.
+     Android 4.4: the boot animation plays until the lock screen appears.
+     Android 5.1: the screen stays dark (first boot: up to 10 minutes, on USB power), and shortly after the
+     interface appears it restarts once to set the screen size.
   5. Unlock, go through the setup screens, then Settings > Wi-Fi to connect.
 
   Buttons:  Home = Home   |   Power = screen off/on, hold = power menu

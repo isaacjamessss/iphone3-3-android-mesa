@@ -1,0 +1,27 @@
+# Apps removed from Google's 5.1.1 SDK /system (one path per line): emulator tests, and apps for hardware
+# this port has no driver for or that a 512 MB phone does not need. Delete a line to keep that app.
+app/EmulatorSmokeTests
+app/Protips
+app/NetSpeed
+app/OpenWnn
+app/PicoTts
+app/Email
+app/Exchange2
+app/Calendar
+app/QuickSearchBox
+app/CustomLocale
+app/LegacyCamera
+app/SpeechRecorder
+app/SoundRecorder
+app/BasicDreams
+app/PrintSpooler
+app/LiveWallpapersPicker
+app/Development
+app/DevelopmentSettings
+app/Browser
+priv-app/Mms
+priv-app/Dialer
+priv-app/CalendarProvider
+priv-app/ManagedProvisioning
+priv-app/BackupRestoreConfirmation
+priv-app/SharedStorageBackup

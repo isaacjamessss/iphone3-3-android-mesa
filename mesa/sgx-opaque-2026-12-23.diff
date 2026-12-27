@@ -1,0 +1,220 @@
+--- a/src/gallium/drivers/sgx/sgx_draw.c
++++ b/src/gallium/drivers/sgx/sgx_draw.c
+@@ -2224,8 +2224,25 @@
+       /* A window's X byte takes whatever alpha came out.  A texture's is read
+        * as alpha where it's sampled, so it keeps the 1 it was created and
+        * cleared with: the blend's alpha is the tile's (tile * 1 + colour * 0) */
++      /* Without a blend, a constant 1 instead (alpha1): reading the tile made
++       * every draw into an XRGB target translucent, and nothing under it was
++       * ever hidden (640x960: 3-4.6 ms a covered layer, the old frame's tile
++       * load included) [HW 2026-12-22].  SGX_PERF_OPAQUE=0: as before. */
++      bool alpha1 = false;
++
+       if (!has_alpha && !int_rt &&
+           sgx_resource(sgx_cbuf(ctx)->texture)->texture) {
++         alpha1 = !epi.blend && fs->kind == SGX_SHADER_COMPILED &&
++                  screen->core && screen->core->forms == SGX_FORMS_535 && fs->discard_pa < 0 && fs->depth_pa < 0 &&
++                  !fs->reads_tile &&
++                  !(ctx->blend && ctx->blend->base.logicop_enable) &&
++                  (mask & PIPE_MASK_RGB) == PIPE_MASK_RGB &&
++                  SGX_PERF_SWITCH("SGX_PERF_OPAQUE", true);
++      }
++      /* (the shader left the 1 to the epilogue: sgx_fs_for) */
++      alpha1 |= fs->pass_alpha;
++      if (!has_alpha && !int_rt && !alpha1 &&
++          sgx_resource(sgx_cbuf(ctx)->texture)->texture) {
+          if (!epi.blend) {
+             epi.blend = 1;
+             epi.c1 = SGXWS_BS_ZERO | SGXWS_BS_INV;
+@@ -2246,6 +2263,10 @@
+       /* bytes of the packed BGRA8 colour */
+       epi.wmask = (mask & PIPE_MASK_B ? 1 : 0) | (mask & PIPE_MASK_G ? 2 : 0) |
+                   (mask & PIPE_MASK_R ? 4 : 0) | (mask & PIPE_MASK_A ? 8 : 0);
++      if (alpha1) {
++         epi.alpha1 = 1;
++         epi.wmask = 7; /* B G R: the alpha byte keeps the limm's */
++      }
+       if (epi.blend || epi.wmask != 0xf)
+          blend = &epi;
+    }
+--- a/src/gallium/drivers/sgx/sgx_program.c
++++ b/src/gallium/drivers/sgx/sgx_program.c
+@@ -34,6 +34,7 @@
+ #include "sgx_core.h"
+ #include "sgx_csb.h"
+ #include "sgx_program.h"
++#include "sgx_opt.h"
+ #include "sgx_screen.h"
+ #include "sgx_texture.h"
+ 
+@@ -1657,6 +1658,78 @@
+    return progress;
+ }
+ 
++/* Output 0 is vec4(texel.rgb, 1.0), the three channels of one sample as they
++ * come (or converted alike): with apply, the texel's alpha replaces the 1.
++ * SurfaceFlinger's opaque layers are drawn so, and the 1 alone kept the texel
++ * from being copied out whole: 14 ms a 640x960 layer against 5.4 [HW
++ * 2026-12-22]. */
++static bool
++texel_alpha_one(nir_shader *nir, bool apply)
++{
++   nir_function_impl *impl = nir_shader_get_entrypoint(nir);
++   nir_variable *out = colour_output(nir);
++   nir_intrinsic_instr *store = NULL;
++
++   if (!out)
++      return false;
++   nir_foreach_block (block, impl) {
++      nir_foreach_instr (instr, block) {
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++         nir_intrinsic_instr *st = nir_instr_as_intrinsic(instr);
++
++         if (st->intrinsic != nir_intrinsic_store_deref ||
++             nir_deref_instr_get_variable(nir_src_as_deref(st->src[0])) != out)
++            continue;
++         if (store)
++            return false;
++         store = st;
++      }
++   }
++   if (!store || store->src[1].ssa->num_components != 4 ||
++       nir_intrinsic_write_mask(store) != 0xf)
++      return false;
++
++   nir_scalar a = nir_scalar_chase_movs(nir_get_scalar(store->src[1].ssa, 3));
++   nir_def *tex = NULL;
++   nir_op conv = nir_op_mov;
++
++   if (!nir_scalar_is_const(a) || nir_scalar_as_float(a) != 1.0)
++      return false;
++   for (unsigned c = 0; c < 3; c++) {
++      nir_scalar s =
++         nir_scalar_chase_movs(nir_get_scalar(store->src[1].ssa, c));
++      nir_op op = nir_op_mov;
++
++      if (nir_scalar_is_alu(s)) {
++         op = nir_scalar_alu_op(s);
++         if (op != nir_op_f2f16 && op != nir_op_f2fmp && op != nir_op_f2f32)
++            return false;
++         s = nir_scalar_chase_movs(nir_scalar_chase_alu_src(s, 0));
++      }
++      if (nir_def_instr(s.def)->type != nir_instr_type_tex || s.comp != c ||
++          s.def->num_components != 4 || (c && (s.def != tex || op != conv)))
++         return false;
++      tex = s.def;
++      conv = op;
++   }
++   if (!apply)
++      return true;
++
++   nir_builder b = nir_builder_at(nir_before_instr(&store->instr));
++   nir_def *v = store->src[1].ssa, *w = nir_channel(&b, tex, 3);
++
++   if (conv != nir_op_mov)
++      w = nir_build_alu1(&b, conv, w);
++   nir_src_rewrite(&store->src[1],
++                   nir_vec4(&b, nir_channel(&b, v, 0), nir_channel(&b, v, 1),
++                            nir_channel(&b, v, 2), w));
++   nir_progress(true, impl, nir_metadata_control_flow);
++   NIR_PASS(_, nir, nir_opt_copy_prop);
++   NIR_PASS(_, nir, nir_opt_dce);
++   return true;
++}
++
+ /* MRT, a pass a colour buffer: the pass for buffer t keeps FRAG_RESULT_DATA0
+  * + t as output 0 and drops the other DATA outputs (gl_FragColor stays: it
+  * writes every buffer) */
+@@ -2391,6 +2464,8 @@
+          nir_print_shader(nir, stderr);
+       }
+    }
++   if (!vertex && screen->core && screen->core->forms == SGX_FORMS_535)
++      so->alpha_one = texel_alpha_one(nir, so->pass_alpha);
+    if (sgx_compile(nir, &opts, &vary, &out)) {
+       fprintf(stderr, "sgx: %s shader did not compile:\n%s\n",
+               vertex ? "vertex" : "fragment", out.log ? out.log : "");
+@@ -3248,9 +3323,25 @@
+          }
+       }
+    }
++   /* nothing reads the shader's alpha of 1 but the target: the draw's
++    * epilogue writes it (sgx_draw.c, alpha1) */
++   bool pass_alpha = false;
++
++   if (fs->alpha_one && fs->discard_pa < 0 && fs->depth_pa < 0 && !lines &&
++       !rt_int && !rt_target && !rt_srgb && sgx_cbuf(ctx)->texture &&
++       ctx->blend && !ctx->blend->base.logicop_enable &&
++       SGX_PERF_SWITCH("SGX_PERF_OPAQUE", true)) {
++      const struct pipe_rt_blend_state *rb =
++         &ctx->blend->base.rt[sgx_blend_rt(ctx->blend, ctx->rt_index)];
++      unsigned need = util_format_has_alpha(sgx_cbuf(ctx)->format)
++                         ? PIPE_MASK_RGBA
++                         : PIPE_MASK_RGB;
++
++      pass_alpha = !rb->blend_enable && (rb->colormask & need) == need;
++   }
+    if (!tex_key_of(fs->nir, fs->dep_lod_units, ctx->views, ctx->samplers,
+                    &k) &&
+-       !rt_int && !rt_target && !rt_srgb && !lines)
++       !rt_int && !rt_target && !rt_srgb && !lines && !pass_alpha)
+       return fs;
+    for (unsigned i = 0; i < ARRAY_SIZE(fs->variants_srgb); i++) {
+       if (fs->variants_srgb[i] && tex_key_is(fs->variants_srgb[i], &k) &&
+@@ -3258,6 +3349,7 @@
+           fs->variants_srgb[i]->rt_target == rt_target &&
+           fs->variants_srgb[i]->rt_srgb == rt_srgb &&
+           fs->variants_srgb[i]->no_discard == lines &&
++          fs->variants_srgb[i]->pass_alpha == pass_alpha &&
+           !memcmp(&fs->variants_srgb[i]->rt_blend, &rt_blend,
+                   sizeof(rt_blend)) &&
+           !memcmp(fs->variants_srgb[i]->rt_blend_color, rt_blend_color,
+@@ -3277,6 +3369,7 @@
+    (*slot)->rt_target = rt_target;
+    (*slot)->rt_srgb = rt_srgb;
+    (*slot)->no_discard = lines;
++   (*slot)->pass_alpha = pass_alpha;
+    memcpy(&(*slot)->rt_blend, &rt_blend, sizeof(rt_blend));
+    memcpy((*slot)->rt_blend_color, rt_blend_color, sizeof(rt_blend_color));
+    if (k.lod_ctl)
+--- a/src/gallium/drivers/sgx/sgx_context.h
++++ b/src/gallium/drivers/sgx/sgx_context.h
+@@ -202,6 +202,11 @@
+     * rt_blend and rt_blend_color say; the compiler's rt_packed), the sop2
+     * epilogue left out.  reads_tile: it does read the tile (pass type) */
+    uint8_t rt_srgb;
++   /* 535: the colour is one texel's R, G, B with a constant 1 for alpha
++    * (texel_alpha_one), and this variant writes the texel's own alpha there,
++    * a plain copy of the texel; the draw's epilogue puts the 1 in
++    * (sgxws_blend.alpha1) */
++   bool alpha_one, pass_alpha;
+    /* for lines: without its discards (drop_discards) */
+    bool no_discard;
+    bool reads_tile;
+--- a/src/gallium/winsys/sgx/drm/sgx_frame.c
++++ b/src/gallium/winsys/sgx/drm/sgx_frame.c
+@@ -4128,6 +4128,11 @@
+    put_code(w, &n, code, count);
+    if (blend && blend->blend)
+       put_blend(w, &n, blend, color_pa, !masked, false);
++   /* limm o0, #0xff000000 (clear535_code's, without its end) */
++   if (blend && blend->alpha1)
++      put(w, &n, 0xff000000u & 0x1fffff,
++          0xfca00000u | ((0xff000000u >> 21) & 0x1f) << 4 |
++             (0xff000000u >> 26) << 12 | 1);
+    if (masked) {
+       wmask_words(blend->wmask, color_pa, b);
+       put(w, &n, b[0], b[1]);
+--- a/src/gallium/winsys/sgx/drm/sgxws.h
++++ b/src/gallium/winsys/sgx/drm/sgxws.h
+@@ -192,6 +192,9 @@
+    /* every pixel shaded (past a discard's feedback) stores 1 at
+     * sa[SGXWS_VISIBLE_SA] + 4: occlusion queries */
+    uint8_t visible;
++   /* 535, no blend: o0's alpha byte is the constant 1, not the tile's
++    * (wmask 7 writes the colour over it): the object can stay opaque */
++   uint8_t alpha1;
+ };
+ #define SGXWS_VISIBLE_SA 6
+ 

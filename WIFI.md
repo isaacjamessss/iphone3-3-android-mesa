@@ -52,4 +52,8 @@ When asking for help, attach the folder that `./install.sh wifi log` made.
   fine unless two such phones are on the same network.
 - Every few boots the chip may not start (`wlan0` missing): the loader already retries a few driver
   variants by itself; if all fail, reboot Android.
+- Android 4.4 and 5.1 use the same driver and `wpa_supplicant`. 5.1 also needs `libt4wpa.so`, see
+  [docs/ANDROID51.md](docs/ANDROID51.md).
+- Slow scans and lost connections had one cause, fixed 2026-12-23: the chip's firmware leaves two fields of its events
+  uninitialised and the driver threw those events away (5 of 5 reconnects in 3-4 s since).
 - Developers: driver details are in `wifi/README.md` and `wifi/DEBUG-UPLOAD.md`.

@@ -14,12 +14,11 @@ on early-init
     insmod /t4/fuse.ko
     # battery (2026-12-15): power_supply before healthd scans; values from service t4-battery (PMU reads)
     insmod /t4/t4battery.ko
-    # Bluetooth (2026-12-16): uart3 -> /dev/ttySAC1 + BCM4329C0 reset/wake pins; t4-bt hands the tty to bluetooth
+    # Bluetooth (2026-12-16): uart3 -> /dev/ttySAC1 + rfkill (BCM4329C0 reset/wake pins); t4-bt hands both over
     insmod /t4/t4bt.ko
     # zram swap (2026-12-15, with ART): modules here, swap set up by service t4-zram (needs /t4/zram-on)
     insmod /t4/zram/zsmalloc.ko
     insmod /t4/zram/lz4_compress.ko
-    insmod /t4/zram/zstd_compress.ko
     insmod /t4/zram/zram.ko
     # no software boot animation: it starved zygote and the NAND on 5.1 (2026-12-12)
     # boot animation re-enabled 2026-12-14 (user): /data/local/bootanimation.zip (Nexus S)
@@ -42,10 +41,25 @@ on early-init
     mount none /t4/gralloc.samsungs5l8930.so /system/lib/hw/gralloc.samsungs5l8930.so bind
 
 on init
-    mkdir /storage/sdcard 0771 system sdcard_rw
-    export EXTERNAL_STORAGE /storage/sdcard
-    symlink /storage/sdcard /sdcard
-    symlink /storage/sdcard /mnt/sdcard
+    # USB gadget on configfs (2026-12-15): the initrd made gadget g1 (serial + network); adbd's FunctionFS
+    # must exist before adbd starts. All of this fails harmlessly on the old kernel.
+    mount configfs none /sys/kernel/config
+    mkdir /sys/kernel/config/usb_gadget/g1/functions/ffs.adb
+    mkdir /dev/usb-ffs 0770 shell shell
+    mkdir /dev/usb-ffs/adb 0770 shell shell
+    mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
+    # emulated storage, Nexus 5 KitKat layout (2026-12-16): /data/media/0 -> FUSE /mnt/shell/emulated/0 ->
+    # zygote bind-mounts /storage/emulated/0 + legacy per app. MTP serves it (framework-res storage_list emulated).
+    mkdir /mnt/shell 0750 shell shell
+    mkdir /mnt/shell/emulated 0700 shell shell
+    mkdir /storage/emulated 0555 root root
+    export EXTERNAL_STORAGE /storage/emulated/legacy
+    export EMULATED_STORAGE_SOURCE /mnt/shell/emulated
+    export EMULATED_STORAGE_TARGET /storage/emulated
+    symlink /storage/emulated/legacy /sdcard
+    symlink /storage/emulated/legacy /mnt/sdcard
+    symlink /storage/emulated/legacy /storage/sdcard0
+    symlink /mnt/shell/emulated/0 /storage/emulated/legacy
 
 on fs
     mount_all /fstab.t4
@@ -53,7 +67,8 @@ on fs
 on post-fs-data
     mkdir /data/media 0770 media_rw media_rw
     setprop vold.post_fs_data_done 1
-    start t4-sdcard
+    # t4-media: move the old flat /data/media files into /data/media/0, fix old symlinks, then start t4-sdcard
+    start t4-media
 
 on boot
     # 2026-12-14: no watermark boost / proactive compaction (kswapd reclaimed file cache during UI churn)
@@ -64,8 +79,9 @@ on boot
     setprop ro.build.product t4
     setprop ro.product.device t4
     # adb over TCP on the USB network
-    setprop service.adb.tcp.port 5555
-    setprop persist.sys.usb.config adb
+    # adb over USB (FunctionFS, 2026-12-15) when the kernel has the configfs gadget; with the old kernel
+    # (built-in gadget) adbd finds no USB function and listens on TCP 5555 by itself
+    setprop persist.sys.usb.config mtp,adb
     setprop ro.radio.noril yes
     setprop net.dns1 8.8.8.8
     start adbd
@@ -113,8 +129,15 @@ service t4-audio-ctl /t4/busybox sh /t4/audio/t4-audio-ctl.sh
     user root
     group root
 
-# /storage/sdcard = /data/media through FUSE: one shared card for every app (sdcard_r/sdcard_rw)
-service t4-sdcard /system/bin/sdcard -u 1023 -g 1023 -l /data/media /storage/sdcard
+service t4-media /t4ram/busybox sh /t4/t4-media.sh
+    class core
+    disabled
+    oneshot
+    user root
+    group root
+
+# /data/media through FUSE at /mnt/shell/emulated (emulated storage; user 0 = /data/media/0)
+service t4-sdcard /system/bin/sdcard -u 1023 -g 1023 -l /data/media /mnt/shell/emulated
     class late_start
     disabled
 
@@ -191,7 +214,34 @@ service t4-settings /t4ram/busybox sh /t4/t4-settings.sh
     user root
     group root
 
-# Bluetooth (2026-12-16): rfkill state + uart3 tty (/dev/ttyBT) to the bluetooth user (t4bt.ko made them)
+# USB modes on configfs (2026-12-15): KitKat's init.usb.rc writes the old android_usb gadget (absent here);
+# /t4/t4-gadget.sh (copied from the initrd every boot) links adb (FunctionFS) / mtp (f_mtp) next to serial +
+# network and starts MtpService. adbd restarting re-binds the gadget (FunctionFS closing unbinds it).
+on property:sys.usb.config=adb
+    start t4-usb
+on property:sys.usb.config=mtp
+    start t4-usb
+on property:sys.usb.config=mtp,adb
+    start t4-usb
+on property:sys.usb.config=none
+    start t4-usb
+on property:init.svc.adbd=running
+    start t4-usb
+
+service t4-usb /t4ram/busybox sh /t4/t4-gadget.sh android
+    class core
+    disabled
+    oneshot
+    user root
+    group root
+
+# USB watchdog (2026-12-15): re-enumerates / falls back to serial + network when the PC loses the phone
+service t4-usbwatch /t4ram/busybox sh /t4/t4-gadget.sh watch
+    class core
+    user root
+    group root
+
+# Bluetooth (2026-12-16): rfkill state + /dev/ttySAC1 to the bluetooth user (t4bt.ko made them)
 service t4-bt /t4ram/busybox sh /t4/t4-bt.sh
     class core
     oneshot

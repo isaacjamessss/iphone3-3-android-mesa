@@ -34,6 +34,7 @@
 #include "sgx_core.h"
 #include "sgx_csb.h"
 #include "sgx_program.h"
+#include "sgx_opt.h"
 #include "sgx_screen.h"
 #include "sgx_texture.h"
 
@@ -1657,6 +1658,196 @@ lower_srgb_output(nir_shader *nir, const struct sgx_pipe_shader *so)
    return progress;
 }
 
+/* d through moves and precision conversions of a whole vec4 */
+static nir_def *
+whole_vec4(nir_def *d)
+{
+   while (d->num_components == 4 &&
+          nir_def_instr(d)->type == nir_instr_type_alu) {
+      nir_alu_instr *a = nir_instr_as_alu(nir_def_instr(d));
+
+      if (a->op != nir_op_mov && a->op != nir_op_f2f16 &&
+          a->op != nir_op_f2fmp && a->op != nir_op_f2f32)
+         break;
+      for (unsigned k = 0; k < 4; k++)
+         if (a->src[0].swizzle[k] != k)
+            return NULL;
+      d = a->src[0].src.ssa;
+   }
+   return d->num_components == 4 ? d : NULL;
+}
+
+/* the shader input (vec4, whole) d is a load of, or NULL */
+static nir_variable *
+input_vec4(nir_def *d)
+{
+   nir_intrinsic_instr *in;
+
+   if (!d || !(d = whole_vec4(d)) ||
+       nir_def_instr(d)->type != nir_instr_type_intrinsic)
+      return NULL;
+   in = nir_instr_as_intrinsic(nir_def_instr(d));
+   if (in->intrinsic != nir_intrinsic_load_deref)
+      return NULL;
+   nir_deref_instr *dr = nir_src_as_deref(in->src[0]);
+
+   return dr->deref_type == nir_deref_type_var &&
+                dr->var->data.mode == nir_var_shader_in
+             ? dr->var
+             : NULL;
+}
+
+/* the varying slot v when output 0 is texel * v; 0 otherwise */
+static unsigned
+texel_times_varying(nir_shader *nir)
+{
+   nir_variable *out = colour_output(nir), *v = NULL;
+   unsigned stores = 0;
+
+   nir_foreach_block (block, nir_shader_get_entrypoint(nir)) {
+      nir_foreach_instr (instr, block) {
+         if (!out || instr->type != nir_instr_type_intrinsic)
+            continue;
+         nir_intrinsic_instr *st = nir_instr_as_intrinsic(instr);
+
+         if (st->intrinsic != nir_intrinsic_store_deref ||
+             nir_deref_instr_get_variable(nir_src_as_deref(st->src[0])) != out)
+            continue;
+         stores++;
+         if (nir_intrinsic_write_mask(st) != 0xf)
+            return 0;
+         nir_def *d = whole_vec4(st->src[1].ssa);
+
+         if (!d || nir_def_instr(d)->type != nir_instr_type_alu)
+            return 0;
+         nir_alu_instr *m = nir_instr_as_alu(nir_def_instr(d));
+
+         if (m->op != nir_op_fmul)
+            return 0;
+         for (unsigned i = 0; i < 2; i++)
+            for (unsigned k = 0; k < 4; k++)
+               if (m->src[i].swizzle[k] != k)
+                  return 0;
+         for (unsigned i = 0; i < 2 && !v; i++) {
+            nir_def *t = whole_vec4(m->src[i].src.ssa);
+
+            if (t && nir_def_instr(t)->type == nir_instr_type_tex)
+               v = input_vec4(m->src[!i].src.ssa);
+         }
+      }
+   }
+   return stores == 1 && v && v->data.location >= VARYING_SLOT_COL0
+             ? v->data.location
+             : 0;
+}
+
+/* vertex: which outputs are an attribute as it came */
+static void
+find_pass_attrs(nir_shader *nir, uint8_t *pass)
+{
+   uint8_t stores[VARYING_SLOT_MAX] = {0};
+
+   memset(pass, 0, VARYING_SLOT_MAX);
+   nir_foreach_function_impl (impl, nir) {
+      nir_foreach_block (block, impl) {
+         nir_foreach_instr (instr, block) {
+            if (instr->type != nir_instr_type_intrinsic)
+               continue;
+            nir_intrinsic_instr *st = nir_instr_as_intrinsic(instr);
+
+            if (st->intrinsic != nir_intrinsic_store_deref)
+               continue;
+            nir_deref_instr *dr = nir_src_as_deref(st->src[0]);
+            nir_variable *o = nir_deref_instr_get_variable(dr);
+
+            if (!o || o->data.mode != nir_var_shader_out ||
+                (unsigned)o->data.location >= VARYING_SLOT_MAX)
+               continue;
+            nir_variable *a = dr->deref_type == nir_deref_type_var &&
+                                    nir_intrinsic_write_mask(st) == 0xf
+                                 ? input_vec4(st->src[1].ssa)
+                                 : NULL;
+            unsigned l = o->data.location;
+
+            /* one store only: a second makes it something else */
+            pass[l] = !stores[l]++ && a ? a->data.driver_location + 1 : 0;
+         }
+      }
+   }
+}
+
+/* Output 0 is vec4(texel.rgb, 1.0), the three channels of one sample as they
+ * come (or converted alike): with apply, the texel's alpha replaces the 1.
+ * SurfaceFlinger's opaque layers are drawn so, and the 1 alone kept the texel
+ * from being copied out whole: 14 ms a 640x960 layer against 5.4 [HW
+ * 2026-12-22]. */
+static bool
+texel_alpha_one(nir_shader *nir, bool apply)
+{
+   nir_function_impl *impl = nir_shader_get_entrypoint(nir);
+   nir_variable *out = colour_output(nir);
+   nir_intrinsic_instr *store = NULL;
+
+   if (!out)
+      return false;
+   nir_foreach_block (block, impl) {
+      nir_foreach_instr (instr, block) {
+         if (instr->type != nir_instr_type_intrinsic)
+            continue;
+         nir_intrinsic_instr *st = nir_instr_as_intrinsic(instr);
+
+         if (st->intrinsic != nir_intrinsic_store_deref ||
+             nir_deref_instr_get_variable(nir_src_as_deref(st->src[0])) != out)
+            continue;
+         if (store)
+            return false;
+         store = st;
+      }
+   }
+   if (!store || store->src[1].ssa->num_components != 4 ||
+       nir_intrinsic_write_mask(store) != 0xf)
+      return false;
+
+   nir_scalar a = nir_scalar_chase_movs(nir_get_scalar(store->src[1].ssa, 3));
+   nir_def *tex = NULL;
+   nir_op conv = nir_op_mov;
+
+   if (!nir_scalar_is_const(a) || nir_scalar_as_float(a) != 1.0)
+      return false;
+   for (unsigned c = 0; c < 3; c++) {
+      nir_scalar s =
+         nir_scalar_chase_movs(nir_get_scalar(store->src[1].ssa, c));
+      nir_op op = nir_op_mov;
+
+      if (nir_scalar_is_alu(s)) {
+         op = nir_scalar_alu_op(s);
+         if (op != nir_op_f2f16 && op != nir_op_f2fmp && op != nir_op_f2f32)
+            return false;
+         s = nir_scalar_chase_movs(nir_scalar_chase_alu_src(s, 0));
+      }
+      if (nir_def_instr(s.def)->type != nir_instr_type_tex || s.comp != c ||
+          s.def->num_components != 4 || (c && (s.def != tex || op != conv)))
+         return false;
+      tex = s.def;
+      conv = op;
+   }
+   if (!apply)
+      return true;
+
+   nir_builder b = nir_builder_at(nir_before_instr(&store->instr));
+   nir_def *v = store->src[1].ssa, *w = nir_channel(&b, tex, 3);
+
+   if (conv != nir_op_mov)
+      w = nir_build_alu1(&b, conv, w);
+   nir_src_rewrite(&store->src[1],
+                   nir_vec4(&b, nir_channel(&b, v, 0), nir_channel(&b, v, 1),
+                            nir_channel(&b, v, 2), w));
+   nir_progress(true, impl, nir_metadata_control_flow);
+   NIR_PASS(_, nir, nir_opt_copy_prop);
+   NIR_PASS(_, nir, nir_opt_dce);
+   return true;
+}
+
 /* MRT, a pass a colour buffer: the pass for buffer t keeps FRAG_RESULT_DATA0
  * + t as output 0 and drops the other DATA outputs (gl_FragColor stays: it
  * writes every buffer) */
@@ -2389,6 +2580,15 @@ compile_shader(struct sgx_context *ctx, struct sgx_pipe_shader *so,
       if (sgx_drv_debug & SGX_DEBUG_NIR) {
          fprintf(stderr, "sgx: after lower_srgb_output (%u):\n", so->rt_srgb);
          nir_print_shader(nir, stderr);
+      }
+   }
+   if (screen->core && screen->core->forms == SGX_FORMS_535) {
+      if (vertex) {
+         find_pass_attrs(nir, so->pass_attr);
+      } else {
+         so->alpha_one = texel_alpha_one(nir, so->pass_alpha);
+         so->mul_slot = texel_times_varying(nir);
+         opts.mul8 = so->mul8;
       }
    }
    if (sgx_compile(nir, &opts, &vary, &out)) {
@@ -3248,9 +3448,36 @@ fs_for(struct sgx_context *ctx, struct sgx_pipe_shader *fs, bool lines)
          }
       }
    }
+   /* nothing reads the shader's alpha of 1 but the target: the draw's
+    * epilogue writes it (sgx_draw.c, alpha1) */
+   bool pass_alpha = false;
+
+   if (fs->alpha_one && fs->discard_pa < 0 && fs->depth_pa < 0 && !lines &&
+       !rt_int && !rt_target && !rt_srgb && sgx_cbuf(ctx)->texture &&
+       ctx->blend && !ctx->blend->base.logicop_enable &&
+       SGX_PERF_SWITCH("SGX_PERF_OPAQUE", true)) {
+      const struct pipe_rt_blend_state *rb =
+         &ctx->blend->base.rt[sgx_blend_rt(ctx->blend, ctx->rt_index)];
+      unsigned need = util_format_has_alpha(sgx_cbuf(ctx)->format)
+                         ? PIPE_MASK_RGBA
+                         : PIPE_MASK_RGB;
+
+      pass_alpha = !rb->blend_enable && (rb->colormask & need) == need;
+   }
+   /* texel * varying in 8 bits, the varying a UNORM attribute untouched */
+   bool mul8 = false;
+
+   if (fs->mul_slot && ctx->vs && ctx->velems && fs->discard_pa < 0 &&
+       fs->depth_pa < 0 && !lines && !rt_int && !rt_target && !rt_srgb &&
+       SGX_PERF_SWITCH("SGX_PERF_MUL8", true)) {
+      unsigned a = ctx->vs->pass_attr[fs->mul_slot];
+
+      mul8 = a && a <= ctx->velems->num_elements &&
+             util_format_is_unorm(ctx->velems->elements[a - 1].src_format);
+   }
    if (!tex_key_of(fs->nir, fs->dep_lod_units, ctx->views, ctx->samplers,
                    &k) &&
-       !rt_int && !rt_target && !rt_srgb && !lines)
+       !rt_int && !rt_target && !rt_srgb && !lines && !pass_alpha && !mul8)
       return fs;
    for (unsigned i = 0; i < ARRAY_SIZE(fs->variants_srgb); i++) {
       if (fs->variants_srgb[i] && tex_key_is(fs->variants_srgb[i], &k) &&
@@ -3258,6 +3485,8 @@ fs_for(struct sgx_context *ctx, struct sgx_pipe_shader *fs, bool lines)
           fs->variants_srgb[i]->rt_target == rt_target &&
           fs->variants_srgb[i]->rt_srgb == rt_srgb &&
           fs->variants_srgb[i]->no_discard == lines &&
+          fs->variants_srgb[i]->pass_alpha == pass_alpha &&
+          fs->variants_srgb[i]->mul8 == mul8 &&
           !memcmp(&fs->variants_srgb[i]->rt_blend, &rt_blend,
                   sizeof(rt_blend)) &&
           !memcmp(fs->variants_srgb[i]->rt_blend_color, rt_blend_color,
@@ -3277,6 +3506,8 @@ fs_for(struct sgx_context *ctx, struct sgx_pipe_shader *fs, bool lines)
    (*slot)->rt_target = rt_target;
    (*slot)->rt_srgb = rt_srgb;
    (*slot)->no_discard = lines;
+   (*slot)->pass_alpha = pass_alpha;
+   (*slot)->mul8 = mul8;
    memcpy(&(*slot)->rt_blend, &rt_blend, sizeof(rt_blend));
    memcpy((*slot)->rt_blend_color, rt_blend_color, sizeof(rt_blend_color));
    if (k.lod_ctl)
@@ -3331,7 +3562,8 @@ sgx_fs_for(struct sgx_context *ctx, struct sgx_pipe_shader *fs, bool lines)
 
    if (ctx->fs_memo.out && ctx->fs_memo.gen == ctx->fs_gen &&
        ctx->fs_memo.fs == fs && ctx->fs_memo.rt_index == ctx->rt_index &&
-       ctx->fs_memo.rt_plane == ctx->rt_plane && ctx->fs_memo.lines == lines)
+       ctx->fs_memo.rt_plane == ctx->rt_plane && ctx->fs_memo.lines == lines &&
+       ctx->fs_memo.vs == ctx->vs && ctx->fs_memo.velems == ctx->velems)
       return ctx->fs_memo.out;
    v = fs_for(ctx, fs, lines);
    ctx->fs_memo.gen = ctx->fs_gen;
@@ -3339,6 +3571,8 @@ sgx_fs_for(struct sgx_context *ctx, struct sgx_pipe_shader *fs, bool lines)
    ctx->fs_memo.rt_index = ctx->rt_index;
    ctx->fs_memo.rt_plane = ctx->rt_plane;
    ctx->fs_memo.lines = lines;
+   ctx->fs_memo.vs = ctx->vs;
+   ctx->fs_memo.velems = ctx->velems;
    ctx->fs_memo.out = v;
    return v;
 }

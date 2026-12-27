@@ -1,0 +1,1 @@
+tmpfs   /cache   tmpfs   nosuid,nodev,noatime,mode=0770,uid=1000,gid=2001   defaults

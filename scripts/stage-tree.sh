@@ -64,6 +64,17 @@ cp "$T/hw/audio.primary.samsungs5l8930.so" "$T/hw/audio.primary.default.so"
 cp "$T/hw/lights.samsungs5l8930.so" "$T/hw/lights.apple.so"
 cp "$T/hw/lights.samsungs5l8930.so" "$T/hw/lights.appleipodtouch4g.so"
 cp "$T/gralloc.samsungs5l8930.so" "$T/hw/gralloc.samsungs5l8930.so"
+# kernel modules of boot/zImage-dtb; at boot the ramdisk puts its own copies over them, so a new kernel needs no new image
+for f in $(cd "$REPO/boot/initrd/lean" && find . -name '*.ko' | sed 's|^\./||'); do
+    mkdir -p "$T/$(dirname "$f")"; cp "$REPO/boot/initrd/lean/$f" "$T/$f"
+done
+# Google's own APKs with one byte changed each (image/apkedit.py):
+# framework-res: emulated shared storage. Belongs to EMULATED_STORAGE_* in init.t4.rc: one without the other = every app aborts
+mv "$O/system/framework/framework-res.apk" "$O/fr.apk"
+python3 -I "$REPO/image/apkedit.py" kk-framework "$O/fr.apk" "$O/system/framework/framework-res.apk"
+rm -f "${O:?}/fr.apk"; chown 0:0 "$O/system/framework/framework-res.apk"; chmod 0644 "$O/system/framework/framework-res.apk"
+# Keyguard: the lock-screen clock fits at 320x480; t4-flip.sh binds it over the stock file
+python3 -I "$REPO/image/apkedit.py" kk-keyguard "$O/system/priv-app/Keyguard.apk" "$T/Keyguard-t4.apk"
 # boot animation: the stock binary, started through /t4/bootanimation.sh with the logical-size shim (libt4bootfix.so)
 cp "$O/system/bin/bootanimation" "$T/bootanimation.bin"; chmod 0755 "$T/bootanimation.bin"
 # /t4/media-audio replaces /system/media/audio (KitKat's SDK image only has 2 camera sounds)

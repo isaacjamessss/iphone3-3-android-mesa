@@ -2224,7 +2224,24 @@ sgx_draw_vbo_impl(struct pipe_context *pctx, const struct pipe_draw_info *info,
       /* A window's X byte takes whatever alpha came out.  A texture's is read
        * as alpha where it's sampled, so it keeps the 1 it was created and
        * cleared with: the blend's alpha is the tile's (tile * 1 + colour * 0) */
+      /* Without a blend, a constant 1 instead (alpha1): reading the tile made
+       * every draw into an XRGB target translucent, and nothing under it was
+       * ever hidden (640x960: 3-4.6 ms a covered layer, the old frame's tile
+       * load included) [HW 2026-12-22].  SGX_PERF_OPAQUE=0: as before. */
+      bool alpha1 = false;
+
       if (!has_alpha && !int_rt &&
+          sgx_resource(sgx_cbuf(ctx)->texture)->texture) {
+         alpha1 = !epi.blend && fs->kind == SGX_SHADER_COMPILED &&
+                  screen->core && screen->core->forms == SGX_FORMS_535 && fs->discard_pa < 0 && fs->depth_pa < 0 &&
+                  !fs->reads_tile &&
+                  !(ctx->blend && ctx->blend->base.logicop_enable) &&
+                  (mask & PIPE_MASK_RGB) == PIPE_MASK_RGB &&
+                  SGX_PERF_SWITCH("SGX_PERF_OPAQUE", true);
+      }
+      /* (the shader left the 1 to the epilogue: sgx_fs_for) */
+      alpha1 |= fs->pass_alpha;
+      if (!has_alpha && !int_rt && !alpha1 &&
           sgx_resource(sgx_cbuf(ctx)->texture)->texture) {
          if (!epi.blend) {
             epi.blend = 1;
@@ -2246,6 +2263,10 @@ sgx_draw_vbo_impl(struct pipe_context *pctx, const struct pipe_draw_info *info,
       /* bytes of the packed BGRA8 colour */
       epi.wmask = (mask & PIPE_MASK_B ? 1 : 0) | (mask & PIPE_MASK_G ? 2 : 0) |
                   (mask & PIPE_MASK_R ? 4 : 0) | (mask & PIPE_MASK_A ? 8 : 0);
+      if (alpha1) {
+         epi.alpha1 = 1;
+         epi.wmask = 7; /* B G R: the alpha byte keeps the limm's */
+      }
       if (epi.blend || epi.wmask != 0xf)
          blend = &epi;
    }

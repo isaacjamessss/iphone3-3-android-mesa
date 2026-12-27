@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- iPhone 4 RAM port: BCM4329 Wi-Fi (dhd eth0). Without this ICS Settings hides Wi-Fi. -->
+<permissions>
+    <feature name="android.hardware.wifi" />
+</permissions>

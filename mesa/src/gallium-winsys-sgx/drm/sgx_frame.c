@@ -4128,6 +4128,11 @@ upload_fs(struct sgxws_ctx *c, const uint64_t *code, unsigned count,
    put_code(w, &n, code, count);
    if (blend && blend->blend)
       put_blend(w, &n, blend, color_pa, !masked, false);
+   /* limm o0, #0xff000000 (clear535_code's, without its end) */
+   if (blend && blend->alpha1)
+      put(w, &n, 0xff000000u & 0x1fffff,
+          0xfca00000u | ((0xff000000u >> 21) & 0x1f) << 4 |
+             (0xff000000u >> 26) << 12 | 1);
    if (masked) {
       wmask_words(blend->wmask, color_pa, b);
       put(w, &n, b[0], b[1]);

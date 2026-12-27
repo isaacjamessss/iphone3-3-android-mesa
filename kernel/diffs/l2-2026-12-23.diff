@@ -1,0 +1,47 @@
+--- arch/arm/mach-s5l8930/mach-s5l8930.c.pre-l2	2026-12-23 17:47:26.265938913 -0600
++++ arch/arm/mach-s5l8930/mach-s5l8930.c	2026-12-23 17:47:26.276624522 -0600
+@@ -9,8 +9,12 @@
+ 
+ 
+ #include <asm/mach/arch.h>
++#include <asm/cacheflush.h>
++#include <asm/cputype.h>
+ #include <asm/system_misc.h>
++#include <linux/init.h>
+ #include <linux/io.h>
++#include <linux/of.h>
+ 
+ // From the clksrc
+ extern void s5l8930_timer_reboot(void);
+@@ -21,6 +25,31 @@
+ 	s5l8930_timer_reboot();
+ }
+ 
++/*
++ * The A4's 512 KB L2 cache. iBoot hands over with it off (ACTLR.L2EN = 0) and Linux leaves that bit to the boot loader;
++ * XNU sets it itself. Cleaned and invalidated by set/way first (flush_cache_all covers every level up to the point of
++ * coherency, the L2 included), so it starts empty. The RAM latencies (L2 auxiliary control) stay as the firmware set them.
++ */
++static int __init s5l8930_l2_enable(void)
++{
++	unsigned long flags;
++	u32 actlr;
++
++	if (!of_machine_is_compatible("samsung,s5l8930") || read_cpuid_part() != ARM_CPU_PART_CORTEX_A8)
++		return 0;
++	local_irq_save(flags);
++	asm volatile("mrc p15, 0, %0, c1, c0, 1" : "=r"(actlr));
++	if (!(actlr & 2)) {
++		flush_cache_all();
++		asm volatile("dsb\n\tmcr p15, 0, %0, c1, c0, 1\n\tisb\n\tdsb" : : "r"(actlr | 2));
++	}
++	asm volatile("mrc p15, 0, %0, c1, c0, 1" : "=r"(actlr));
++	local_irq_restore(flags);
++	pr_info("S5L8930: L2 cache %s (ACTLR %08x)\n", actlr & 2 ? "on" : "OFF", actlr);
++	return 0;
++}
++early_initcall(s5l8930_l2_enable);
++
+ static const char *const s5l8930_compat[] __initconst = {
+ 	"samsung,s5l8930",
+ 	NULL
